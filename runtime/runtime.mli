@@ -5,6 +5,7 @@ type t = {
     line: int; 
     function_name: string ;
     start_time: float ; 
+    memory_prof: Memprof.t
 }
 
 
