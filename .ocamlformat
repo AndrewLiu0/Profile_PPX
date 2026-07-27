@@ -1,1 +1,7 @@
-profile = default
+version = 25ee852
+profile = janestreet
+break-cases = fit
+margin = 77
+parse-docstrings = true
+wrap-comments = true
+line-endings = lf

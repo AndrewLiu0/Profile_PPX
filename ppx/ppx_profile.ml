@@ -52,12 +52,16 @@ let expand ~ctxt item =
         []
 
 let extension =
-  Extension.V3.declare "profile" Extension.Context.structure_item
+  Extension.V3.declare
+    "profile"
+    Extension.Context.structure_item
     Ast_pattern.(pstr (__ ^:: nil))
     expand
+;;
 
 (* Executed once when the ppx driver starts  *)
 let () =
   Driver.register_transformation
     ~rules:[ Context_free.Rule.extension extension ]
     "ppx_profile"
+;;

@@ -16,6 +16,7 @@ let%profile fib_iter n =
 let%profile slow_sum a b =
   Unix.sleepf 0.05;
   a + b
+;;
 
 let%profile alloc_large n  = 
   let arr = Array.init n Fun.id in 
