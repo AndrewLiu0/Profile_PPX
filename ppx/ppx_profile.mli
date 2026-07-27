@@ -9,14 +9,13 @@
     ->
     {[
       let rec fib n =
-        let __profile_start = Unix.gettimeofday () in
-        Fun.protect
-          ~finally:(fun () ->
-            Printf.eprintf "[profile] %s: %.6fs\n%!" "fib"
-              (Unix.gettimeofday () -. __profile_start))
+        Runtime.bench ~file:"demo/demo.ml" ~line:1 ~function_name:"fib"
           (fun () -> if n < 2 then n else fib (n - 1) + fib (n - 2))
-    ]} 
-*)
+    ]}
+
+    The outermost call benchmarks the thunk in growing batches and prints
+    ns/run; recursive calls (made while that measurement is running) run the
+    thunk plainly. *)
 
 open Ppxlib
 

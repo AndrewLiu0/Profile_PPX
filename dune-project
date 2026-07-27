@@ -12,5 +12,6 @@
   ocamlformat
   ppxlib
   core
+  yojson
   ppx_jane
   (expect_test_helpers_core :with-test)))

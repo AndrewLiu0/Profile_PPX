@@ -11,15 +11,15 @@ let rec wrap_body ~loc ~name expr =
             (params, constraint_, Pfunction_body (wrap_body ~loc ~name body));
       }
   | _ ->
-      (* Innermost body reached. [%expr ...] is a metaquot quotation *)
+      (* Innermost body reached. [%expr ...] is a metaquot quotation.
+         The body is captured as a thunk so [Runtime.bench] owns its
+         execution and can run it in batches (or plainly, on recursive
+         calls). *)
       [%expr
-        let init_data = Runtime.initialize 
-        ~file: [%e estring ~loc loc.loc_start.pos_fname]     
-        ~line: [%e eint ~loc loc.loc_start.pos_lnum]
-        ~function_name: [%e estring ~loc name]
-        in
-        Fun.protect
-          ~finally:(fun () -> Runtime.finalize init_data)
+        Runtime.bench
+          ~file: [%e estring ~loc loc.loc_start.pos_fname]
+          ~line: [%e eint ~loc loc.loc_start.pos_lnum]
+          ~function_name: [%e estring ~loc name]
           (fun () -> [%e expr])]
 
 let expand ~ctxt item =
