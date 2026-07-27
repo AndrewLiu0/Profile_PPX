@@ -1,18 +1,74 @@
 module Stat = struct
   module Counts = struct
-    type t = { mutable allocs : int; mutable words : int }
+    (* Contract for allocation size histograms, in-case of different implementation
+     maybe hashtables? *)
+    module type Sizes_interface = sig
+      type t
+      val zero : unit -> t
+      val copy : t -> t
+      val bump : t -> int -> unit
+      val diff : t -> t -> t
+      val to_string : t -> string
+    end
 
-    let zero () = { allocs = 0; words = 0 }
-    let copy (c : t) : t = { allocs = c.allocs; words = c.words }
+    (* Fixed-size, log2-bucketed histogram: bucket 0 is size <= 1, bucket k
+       (k >= 1) covers sizes in (2^(k-1), 2^k]*)
+    module Log2_sizes : Sizes_interface = struct
+      let num_buckets = 32
+
+      type t = int array
+
+      let zero () : t = Array.make num_buckets 0
+      let copy (t : t) : t = Array.copy t
+
+      let bucket_index (size : int) : int =
+        if size <= 1 then 0
+        else
+          let rec log2_ceil n acc =
+            if n <= 1 then acc else log2_ceil ((n + 1) / 2) (acc + 1)
+          in
+          min (log2_ceil size 0) (num_buckets - 1)
+
+      let bump (t : t) (size : int) =
+        let i = bucket_index size in
+        t.(i) <- t.(i) + 1
+
+      let diff (current : t) (smaller : t) : t =
+        (* Requires both arrays to be same length c[i] = f(a[i], b[i])*)
+        Array.map2 (fun curr_ele smaller_ele -> curr_ele - smaller_ele) current smaller
+
+      let bucket_label (k : int) : string =
+        if k = 0 then "1w"
+        else Printf.sprintf "%d-%dw" ((1 lsl (k - 1)) + 1) (1 lsl k)
+
+      let to_string (t : t) : string =
+        let parts = ref [] in
+        for i = num_buckets - 1 downto 0 do
+          if t.(i) <> 0 then
+            parts := Printf.sprintf "%s:%d" (bucket_label i) t.(i) :: !parts
+        done;
+        String.concat ", " !parts
+    end
+
+    module Sizes = Log2_sizes
+
+    type t = { mutable allocs : int; mutable words : int; sizes : Sizes.t }
+
+    let zero () = { allocs = 0; words = 0; sizes = Sizes.zero () }
+
+    let copy (c : t) : t =
+      { allocs = c.allocs; words = c.words; sizes = Sizes.copy c.sizes }
 
     let bump (c : t) (allocation : Gc.Memprof.allocation) =
       c.allocs <- c.allocs + 1;
-      c.words <- c.words + allocation.size
+      c.words <- c.words + allocation.size;
+      Sizes.bump c.sizes allocation.size
 
     let diff (current : t) (smaller : t) : t =
       {
         allocs = current.allocs - smaller.allocs;
         words = current.words - smaller.words;
+        sizes = Sizes.diff current.sizes smaller.sizes;
       }
   end
 
@@ -96,10 +152,14 @@ let stop_gc_tracker (input : t) : Stat.t =
   let { memprof = profiler; baseline_stats } = input in
   let final_stats = Stat.diff (current_stat ()) baseline_stats in
   Printf.printf
-    "[profile] minor allocations: %d (%d words) | major heap growth: %d \
-     words | GC cycles: %d minor, %d major\n\
+    "[profile] minor allocations: %d (%d words) \n minor sizes: %s \n major \
+     allocations: %d (%d words) \n major sizes: %s \n major heap growth: %d \
+     words \n GC cycles: %d minor, %d major\n\
      %!"
     final_stats.minor.allocs final_stats.minor.words
+    (Stat.Counts.Sizes.to_string final_stats.minor.sizes)
+    final_stats.major.allocs final_stats.major.words
+    (Stat.Counts.Sizes.to_string final_stats.major.sizes)
     final_stats.gc.peak_major_heap_words final_stats.gc.minor_collections
     final_stats.gc.major_collections;
   (match profiler with
