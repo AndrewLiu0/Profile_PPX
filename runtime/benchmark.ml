@@ -31,7 +31,7 @@ let[@inline never] [@specialise never] [@local never] sample_thunk
   done
 ;;
 
-let time_analysis ?(quota = Quota.default) to_evaluate =
+let analysis ?(quota = Quota.default) to_evaluate =
   let results =
     Array.init Defaults.max_samples ~f:(fun _ -> Sample_structure.create ())
   in
@@ -42,19 +42,27 @@ let time_analysis ?(quota = Quota.default) to_evaluate =
   let quota_max_count = Quota.max_count quota in
   while
     (not
-       (Quota.fulfilled quota ~start:start_of_benchmarking ~num_calls:!total_runs))
+       (Quota.fulfilled
+          quota
+          ~start:start_of_benchmarking
+          ~num_calls:!total_runs))
     && !index < Defaults.max_samples
   do
     let current_runs = !batch in
+    let start_memory_prof = Memprof.start_gc_tracker () in
     let start_time = Time_float.now () in
     sample_thunk ~thunk:to_evaluate ~runs:current_runs;
     let end_time = Time_float.now () in
+    let final_memeory_prof_stats =
+      Memprof.stop_gc_tracker start_memory_prof
+    in
     let elapsed_time = Time_float.diff end_time start_time in
     let elapsed_nanos =
       Int63.of_float (Time_float.Span.to_ns elapsed_time)
     in
     results.(!index).runs <- current_runs;
     results.(!index).nanos <- elapsed_nanos;
+    results.(!index).memprof_stats <- final_memeory_prof_stats;
     index := !index + 1;
     total_runs := !total_runs + current_runs;
     (* Grow the batch geometrically, but by at least one call, so samples

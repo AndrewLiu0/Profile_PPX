@@ -6,11 +6,13 @@ type t =
   }
 
 let measure ?quota ~name to_evaluate =
-  let samples = Time_benchmark.time_analysis ?quota to_evaluate in
+  let samples = Benchmark.analysis ?quota to_evaluate in
   { name; samples }
 ;;
 
 let sample_count t = Array.length t.samples
+
+(* TODO : create scatter plot using this data *)
 
 (* Each sample is a point on a scatter plot: x = calls in the batch, y =
    nanos the whole batch took. If one call costs [slope] nanos, batches lie
