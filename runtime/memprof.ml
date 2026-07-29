@@ -9,7 +9,6 @@ module Stat = struct
       val copy : t -> t
       val bump : t -> int -> unit
       val diff : t -> t -> t
-      val to_string : t -> string
     end
 
     (* Fixed-size, log2-bucketed histogram: bucket 0 is size <= 1, bucket k
@@ -45,21 +44,6 @@ module Stat = struct
           smaller
       ;;
 
-      let bucket_label (k : int) : string =
-        if k = 0
-        then "1w"
-        else Printf.sprintf "%d-%dw" ((1 lsl (k - 1)) + 1) (1 lsl k)
-      ;;
-
-      let to_string (t : t) : string =
-        let parts = ref [] in
-        for i = num_buckets - 1 downto 0 do
-          if t.(i) <> 0
-          then
-            parts := Printf.sprintf "%s:%d" (bucket_label i) t.(i) :: !parts
-        done;
-        String.concat ", " !parts
-      ;;
     end
 
     module Sizes = Log2_sizes
@@ -197,24 +181,6 @@ let start_gc_tracker () : t =
 let stop_gc_tracker (input : t) : Stat.t =
   let { memprof = profiler; baseline_stats } = input in
   let final_stats = Stat.diff (current_stat ()) baseline_stats in
-  Printf.printf
-    "[profile] minor allocations: %d (%d words) \n\
-    \ minor\n\
-    \     sizes: %s \n\
-    \ major  allocations: %d (%d words) \n\
-    \ major sizes: %s \n\n\
-    \     major heap growth: %d  words \n\
-    \ GC cycles: %d minor, %d major\n\
-    \ %!"
-    final_stats.minor.allocs
-    final_stats.minor.words
-    (Stat.Counts.Sizes.to_string final_stats.minor.sizes)
-    final_stats.major.allocs
-    final_stats.major.words
-    (Stat.Counts.Sizes.to_string final_stats.major.sizes)
-    final_stats.gc.peak_major_heap_words
-    final_stats.gc.minor_collections
-    final_stats.gc.major_collections;
   (match profiler with
    | None -> ()
    | Some tracker ->
