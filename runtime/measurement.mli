@@ -13,21 +13,53 @@ val measure : ?quota:Quota.t -> name:string -> (unit -> unit) -> t
 
 val sample_count : t -> int
 
-(** The estimated cost of one call, in nanoseconds. This is the regression:
-    the slope of the least-squares line (through the origin) fitted to the
-    samples' (calls-in-batch, batch-nanos) points. *)
+(** Every metric fitted per call: ["nanos"] then the memory counters from
+    [Memprof.Stat.metrics]. Samples are rows of named columns keyed by
+    these names — adding a counter to [Memprof.Stat.metrics] adds a column
+    (and a fitted slope, report line and JSON field) with no change here. *)
+val metric_names : t -> string list
+
+module Model : sig
+  (** Which columns play which role in a least-squares fit:
+      [response = sum (coeff_i * predictor_i)]. A model is data, so growing
+      the analysis means listing more column names, not new fitting code. *)
+  type t =
+    { response : string
+    ; predictors : string list
+    }
+
+  (** [per_call ~response] is the model every metric uses today:
+      [response = slope * runs], so the fitted slope is the per-call cost. *)
+  val per_call : response:string -> t
+end
+
+(** Least-squares fit of [model], returning one coefficient per predictor.
+    Single-predictor models use the through-the-origin closed form
+    [sum (x * y) / sum (x * x)]; multi-predictor models are not implemented
+    yet and raise. *)
+val fit : t -> Model.t -> (string * float) list
+
+(** [Model.per_call] fitted for every metric in [metric_names]:
+    [("nanos", ns/call); ("minor_words", words/call); ...] *)
+val per_call_slopes : t -> (string * float) list
+
+(** The estimated time cost of one call in nanoseconds —
+    [per_call_slopes]' ["nanos"] entry. *)
 val ns_per_call : t -> float
 
-(** The per-call cost in an auto-scaled unit, e.g.
-    ["fib: 1.36us/call (750 samples)"] — this is [ns_per_run], the fitted
-    slope, never a total. *)
+(** One line per fitted slope, time first:
+    {v
+     fib: 1.36us/call (750 samples)
+     fib: minor_words 4.00/call
+     ...
+    v} *)
 val to_string_hum : t -> string
 
 (** For the visualization pipeline:
-    [{"name": ..., "ns_per_run": ...,
-      "samples": [{"runs": 0, "nanos": 41}, ...]}]
-    [samples] are the raw scatter points; [ns_per_run] is the slope of the
-    fitted line through them. *)
+    [{"name": ..., "per_call": {"nanos": ..., "minor_words": ..., ...},
+      "samples": [{"runs": 3, "nanos": 41.0, "minor_words": 12.0, ...}]}]
+    [samples] are the raw scatter points; [per_call] holds each metric's
+    fitted slope. *)
 val to_yojson : t -> Yojson.Safe.t
 
 val save_json : t -> filename:string -> unit
