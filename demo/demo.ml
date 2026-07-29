@@ -1,7 +1,4 @@
-let%profile rec fib n =
-  Printf.printf "fib called with n = %d\n" n;
-  if n < 2 then n else fib (n - 1) + fib (n - 2)
-;;
+let%profile rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
 (* Printf.printf "fib %d completed, runtime below \n" (n); *)
 (* fib 3 fib 2 = fib 0 + fib 1
@@ -15,7 +12,7 @@ let%profile fib_iter n =
 
 (* loop 3 0 1 -> loop 2 1 1 -> loop 1 1 2 -> loop 0 2 3 *)
 let%profile slow_sum a b =
-  Unix.sleepf 0.05;
+  Unix.sleepf 0.01;
   a + b
 ;;
 
@@ -31,5 +28,5 @@ let () =
   Printf.printf "fib_iter 3 = %d\n" (fib_iter 3);
   Printf.printf "sum = %d\n" (slow_sum 2 3);
   Printf.printf "fast_sum = %d\n" (fast_sum 2 3);
-  Printf.printf "alloc_large = %d\n" (alloc_large 5000000)
+  Printf.printf "alloc_large = %d\n" (alloc_large 1000000)
 ;;
