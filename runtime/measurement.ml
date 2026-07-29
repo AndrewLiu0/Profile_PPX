@@ -109,16 +109,40 @@ let nanos_to_string_hum nanos =
   else sprintf "%.2fs" (nanos /. 1_000_000_000.)
 ;;
 
-(* One line per fitted slope — time first, then the memory metrics *)
+(* Counts (allocations, words, GC cycles) read better with magnitude
+   suffixes once they get big: 1_000_000 words as "1.00M" *)
+let count_to_string_hum count =
+  if Float.( < ) count 1_000.
+  then sprintf "%.2f" count
+  else if Float.( < ) count 1_000_000.
+  then sprintf "%.2fk" (count /. 1_000.)
+  else if Float.( < ) count 1_000_000_000.
+  then sprintf "%.2fM" (count /. 1_000_000.)
+  else sprintf "%.2fG" (count /. 1_000_000_000.)
+;;
+
+(* One line per fitted slope — time first, then the memory metrics. The
+   metric name is the unit ("4.00 minor_allocs/call"). Metrics whose slope
+   rounds to 0.00 are omitted: for most functions most counters are exactly
+   zero, and seven lines of zeros drown the ones that matter. *)
 let to_string_hum t =
   let line (name, slope) =
     match name with
     | "nanos" ->
-      sprintf "%s: %s/call (%d samples)" t.name (nanos_to_string_hum slope)
-        (sample_count t)
-    | _ -> sprintf "%s: %s %.2f/call" t.name name slope
+      Some
+        (sprintf
+           "%s: %s/call (%d samples)"
+           t.name
+           (nanos_to_string_hum slope)
+           (sample_count t))
+    | _ ->
+      if Float.( < ) (Float.abs slope) 0.005
+      then None
+      else
+        Some
+          (sprintf "%s: %s %s/call" t.name (count_to_string_hum slope) name)
   in
-  String.concat ~sep:"\n" (List.map (per_call_slopes t) ~f:line)
+  String.concat ~sep:"\n" (List.filter_map (per_call_slopes t) ~f:line)
 ;;
 
 (* TODO: export for when we are ready to visualize results *)

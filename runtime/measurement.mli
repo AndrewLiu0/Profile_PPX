@@ -47,11 +47,13 @@ val per_call_slopes : t -> (string * float) list
     [per_call_slopes]' ["nanos"] entry. *)
 val ns_per_call : t -> float
 
-(** One line per fitted slope, time first:
+(** One line per fitted slope, time first; the metric name is the unit,
+    large counts get k/M/G suffixes, and metrics whose slope rounds to
+    0.00 are omitted:
     {v
      fib: 1.36us/call (750 samples)
-     fib: minor_words 4.00/call
-     ...
+     fib: 4.00 minor_allocs/call
+     fib: 12.04 minor_words/call
     v} *)
 val to_string_hum : t -> string
 
