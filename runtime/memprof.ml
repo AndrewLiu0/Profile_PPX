@@ -46,6 +46,22 @@ module Stat = struct
 
     end
 
+      let bucket_label (k : int) : string =
+        if k = 0
+        then "1w"
+        else Printf.sprintf "%d-%dw" ((1 lsl (k - 1)) + 1) (1 lsl k)
+      ;;
+
+      let to_string (t : t) : string =
+        let parts = ref [] in
+        for i = num_buckets - 1 downto 0 do
+          if t.(i) <> 0
+          then
+            parts := Printf.sprintf "%s:%d" (bucket_label i) t.(i) :: !parts
+        done;
+        String.concat ", " !parts
+      ;;
+
     module Sizes = Log2_sizes
 
     type t =
