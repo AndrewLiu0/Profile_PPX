@@ -9,6 +9,7 @@ module Stat = struct
       val copy : t -> t
       val bump : t -> int -> unit
       val diff : t -> t -> t
+      val to_string : t -> string
     end
 
     (* Fixed-size, log2-bucketed histogram: bucket 0 is size <= 1, bucket k
