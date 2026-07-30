@@ -44,7 +44,6 @@ module Stat = struct
           smaller
       ;;
 
-    end
 
       let bucket_label (k : int) : string =
         if k = 0
@@ -61,6 +60,8 @@ module Stat = struct
         done;
         String.concat ", " !parts
       ;;
+    end
+      
 
     module Sizes = Log2_sizes
 
