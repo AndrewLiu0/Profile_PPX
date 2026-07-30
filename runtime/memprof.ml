@@ -143,6 +143,8 @@ type t =
 let active = ref false
 let global_minor = ref (Stat.Counts.zero ())
 let global_major = ref (Stat.Counts.zero ())
+let print_stats = ref true
+let set_print_stats b = print_stats := b
 
 let alloc_minor_impl (allocation : Gc.Memprof.allocation) : unit option =
   Stat.Counts.bump !global_minor allocation;
@@ -179,8 +181,29 @@ let start_gc_tracker () : t =
 ;;
 
 let stop_gc_tracker (input : t) : Stat.t =
+  set_print_stats false;
   let { memprof = profiler; baseline_stats } = input in
   let final_stats = Stat.diff (current_stat ()) baseline_stats in
+  if !print_stats
+  then
+    Printf.printf
+      "[profile] minor allocations: %d (%d words) \n\
+      \ minor\n\
+      \     sizes: %s \n\
+      \ major  allocations: %d (%d words) \n\
+      \ major sizes: %s \n\n\
+      \     major heap growth: %d  words \n\
+      \ GC cycles: %d minor, %d major\n\
+      \ %!"
+      final_stats.minor.allocs
+      final_stats.minor.words
+      (Stat.Counts.Sizes.to_string final_stats.minor.sizes)
+      final_stats.major.allocs
+      final_stats.major.words
+      (Stat.Counts.Sizes.to_string final_stats.major.sizes)
+      final_stats.gc.peak_major_heap_words
+      final_stats.gc.minor_collections
+      final_stats.gc.major_collections;
   (match profiler with
    | None -> ()
    | Some tracker ->
