@@ -56,6 +56,7 @@ let analysis ?(quota = Quota.default) to_evaluate =
     let final_memeory_prof_stats =
       Memprof.stop_gc_tracker start_memory_prof
     in
+    printf "%s%!" (Memprof.Stat.to_string final_memeory_prof_stats);
     let elapsed_time = Time_float.diff end_time start_time in
     let elapsed_nanos =
       Int63.of_float (Time_float.Span.to_ns elapsed_time)

@@ -2,6 +2,7 @@ module Quota = Quota
 module Measurement = Measurement
 module Os_counters = Os_counters
 module Vma_snapshot = Vma_snapshot
+module Memprof = Memprof
 module Trace = Trace
 
 (* True while a [bench] measurement is running. Recursive calls (and calls to

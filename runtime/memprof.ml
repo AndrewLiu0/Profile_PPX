@@ -121,16 +121,33 @@ module Stat = struct
     ;;
   end
 
+  module Live = struct
+    type t =
+      { live_words : int
+      ; live_allocs : int
+      }
+
+    let zero () = { live_words = 0; live_allocs = 0 }
+
+    let diff (current : t) (smaller : t) : t =
+      { live_words = current.live_words - smaller.live_words
+      ; live_allocs = current.live_allocs - smaller.live_allocs
+      }
+    ;;
+  end
+
   type t =
     { minor : Counts.t
     ; major : Counts.t
     ; gc : Gc_counters.t
+    ; live : Live.t
     }
 
   let zero () =
     { minor = Counts.zero ()
     ; major = Counts.zero ()
     ; gc = Gc_counters.snapshot ()
+    ; live = Live.zero ()
     }
   ;;
 
@@ -138,6 +155,7 @@ module Stat = struct
     { minor = Counts.diff current.minor smaller.minor
     ; major = Counts.diff current.major smaller.major
     ; gc = Gc_counters.diff current.gc smaller.gc
+    ; live = Live.diff current.live smaller.live
     }
   ;;
 
@@ -151,6 +169,27 @@ module Stat = struct
     ; "minor_gcs", float_of_int t.gc.minor_collections
     ; "major_gcs", float_of_int t.gc.major_collections
     ]
+  let to_string (t : t) : string =
+    Printf.sprintf
+      "minor allocations: %d (%d words) \n\
+      \ minor\n\
+      \     sizes: %s \n\
+      \ major  allocations: %d (%d words) \n\
+      \ major sizes: %s \n\n\
+      \     major heap growth: %d  words \n\
+      \ GC cycles: %d minor, %d major\n\
+      \ live: %d allocations (%d words) not yet proven dead\n"
+      t.minor.allocs
+      t.minor.words
+      (Counts.Sizes.to_string t.minor.sizes)
+      t.major.allocs
+      t.major.words
+      (Counts.Sizes.to_string t.major.sizes)
+      t.gc.peak_major_heap_words
+      t.gc.minor_collections
+      t.gc.major_collections
+      t.live.live_allocs
+      t.live.live_words
   ;;
 
   let summary_metrics (t : t) : (string * float) list =
@@ -164,39 +203,282 @@ type t =
   }
 
 let active = ref false
-let global_minor = ref (Stat.Counts.zero ())
-let global_major = ref (Stat.Counts.zero ())
-let print_stats = ref true
-let set_print_stats b = print_stats := b
+let global_minor_counts = ref (Stat.Counts.zero ())
+let global_major_counts = ref (Stat.Counts.zero ())
+let global_live_words = ref 0
+let global_live_allocs = ref 0
 
-let alloc_minor_impl (allocation : Gc.Memprof.allocation) : unit option =
-  Stat.Counts.bump !global_minor allocation;
-  None
+(* The tag carried by a tracked block from birth to death: its size (to
+   undo at dealloc time) plus the call site that allocated it. Field is
+   named [site] here (fine, namespaced under Tag); local variables that
+   hold one are named [call_site]/[call_site_opt] below specifically to
+   avoid colliding with this field name in the same scope. *)
+module Tag = struct
+  type t =
+    { size : int
+    ; site : Printexc.raw_backtrace_entry option
+    }
+end
+
+(* Everything under runtime/ is profiling/benchmarking infrastructure
+   (memprof.ml itself, benchmark.ml's batching loop, etc.) - never the
+   program actually being profiled. Their bookkeeping allocations are real,
+   sampled allocations, but showing them in the leak report would describe
+   the profiler observing itself instead of the profiled program. *)
+let infrastructure_source_prefix = "runtime/"
+
+(* True if [filename] looks like one of our own project files rather than a
+   stdlib one or this profiler's own infrastructure. Every file this project
+   compiles lives at least one directory below the project root
+   (demo/demo.ml, runtime/memprof.ml, lib/x/src/...), so dune passes the
+   compiler a path containing '/'; the installed stdlib is compiled with
+   bare filenames (array.ml, buffer.ml, camlinternalFormat.ml - confirmed by
+   inspecting real leak-report output), so this is a real distinguishing
+   signal rather than a guess. *)
+let is_own_source_file (filename : string) : bool =
+  String.contains filename '/'
+  && not (String.starts_with ~prefix:infrastructure_source_prefix filename)
 ;;
 
-let alloc_major_impl (allocation : Gc.Memprof.allocation) : unit option =
-  Stat.Counts.bump !global_major allocation;
-  None
+(* [entries.(0)] is the innermost frame - the exact instruction that
+   allocated - which is frequently inside a stdlib function written in OCaml
+   (e.g. [Array.init]'s internal loop lands in array.ml, not the caller's own
+   line). Walk outward through entries.(1), entries.(2), ... until finding
+   the first frame that resolves to one of our own source files, so
+   different callers of the same stdlib function are attributed separately
+   instead of collapsing into one shared library-internal bucket.
+
+   This walk pays real symbolication cost on the sampling hot path - the
+   thing call_site_to_string's laziness was built to avoid - because the
+   site key must be fixed once, at alloc time, so the matching dealloc can
+   find the same entry; there's no way to defer "which frame is the real
+   call site" to print time the way pretty-printing it is deferred. *)
+let call_site_of (allocation : Gc.Memprof.allocation) : Printexc.raw_backtrace_entry option =
+  let entries = Printexc.raw_backtrace_entries allocation.callstack in
+  let rec first_own_frame i =
+    if i >= Array.length entries
+    then None
+    else (
+      match Printexc.backtrace_slots_of_raw_entry entries.(i) with
+      | Some slots
+        when Array.exists
+               (fun slot ->
+                 match Printexc.Slot.location slot with
+                 | Some loc -> is_own_source_file loc.filename
+                 | None -> false)
+               slots -> Some entries.(i)
+      | Some _ | None -> first_own_frame (i + 1))
+  in
+  match first_own_frame 0 with
+  | Some entry -> Some entry
+  | None -> if Array.length entries = 0 then None else Some entries.(0)
+;;
+
+(* Whole-program, per-call-site tracking of what's still outstanding -
+   deliberately NOT part of Stat.t and NOT reset in stop_gc_tracker (unlike
+   global_live_words/global_live_allocs below, which ARE reset per bracket).
+   Named "outstanding", not "live", specifically to avoid looking like the
+   same counter as Stat.Live/global_live_words: this one answers "across
+   the whole program's life so far, which call site is cumulatively
+   responsible for the most still-outstanding memory" - a genuinely
+   different, never-reset question. This is the actual leak-detector;
+   Stat.live is just the per-call observation. *)
+module Site_stats = struct
+  type t =
+    { mutable outstanding_words : int
+    ; mutable outstanding_allocs : int
+    }
+end
+
+let outstanding_by_site : (Printexc.raw_backtrace_entry, Site_stats.t) Hashtbl.t =
+  Hashtbl.create 97
+;;
+
+let bump_site (call_site : Printexc.raw_backtrace_entry) ~(words : int) ~(allocs : int) =
+  match Hashtbl.find_opt outstanding_by_site call_site with
+  | Some entry ->
+    entry.outstanding_words <- entry.outstanding_words + words;
+    entry.outstanding_allocs <- entry.outstanding_allocs + allocs
+  | None ->
+    Hashtbl.add
+      outstanding_by_site
+      call_site
+      { Site_stats.outstanding_words = words; outstanding_allocs = allocs }
+;;
+
+let alloc_minor_impl (allocation : Gc.Memprof.allocation) : Tag.t option =
+  Stat.Counts.bump !global_minor_counts allocation;
+  global_live_words := !global_live_words + allocation.size;
+  incr global_live_allocs;
+  let call_site_opt = call_site_of allocation in
+  (match call_site_opt with
+   | None -> ()
+   | Some call_site -> bump_site call_site ~words:allocation.size ~allocs:1);
+  Some { Tag.size = allocation.size; site = call_site_opt }
+;;
+
+let alloc_major_impl (allocation : Gc.Memprof.allocation) : Tag.t option =
+  Stat.Counts.bump !global_major_counts allocation;
+  global_live_words := !global_live_words + allocation.size;
+  incr global_live_allocs;
+  let call_site_opt = call_site_of allocation in
+  (match call_site_opt with
+   | None -> ()
+   | Some call_site -> bump_site call_site ~words:allocation.size ~allocs:1);
+  Some { Tag.size = allocation.size; site = call_site_opt }
+;;
+
+(* a relocation (minor heap -> major heap) - pass the whole tag through
+   unchanged, same reasoning as before, just a richer tag now. *)
+let promote_impl (block_tag : Tag.t) : Tag.t option = Some block_tag
+
+(* A block's death is a death regardless of which heap it died in *)
+let dealloc_impl (block_tag : Tag.t) : unit =
+  global_live_words := !global_live_words - block_tag.size;
+  decr global_live_allocs;
+  match block_tag.site with
+  | None -> ()
+  | Some call_site ->
+    (match Hashtbl.find_opt outstanding_by_site call_site with
+     | Some entry ->
+       entry.outstanding_words <- entry.outstanding_words - block_tag.size;
+       entry.outstanding_allocs <- entry.outstanding_allocs - 1
+     | None -> ())
 ;;
 
 let current_stat () : Stat.t =
-  { Stat.minor = Stat.Counts.copy !global_minor
-  ; major = Stat.Counts.copy !global_major
+  { Stat.minor = Stat.Counts.copy !global_minor_counts
+  ; major = Stat.Counts.copy !global_major_counts
   ; gc = Stat.Gc_counters.snapshot ()
+  ; live =
+      { Stat.Live.live_words = !global_live_words
+      ; live_allocs = !global_live_allocs
+      }
   }
 ;;
+
+(* Symbolication is deliberately lazy: only ever called once per distinct
+   call site, when print_leak_report runs - never on the sampling hot path.
+
+   One raw_backtrace_entry can resolve to several slots, not just one: when
+   the compiler inlines a call (e.g. Array.init's internals into its
+   caller), the two source locations collapse into a single entry, and
+   [backtrace_slots_of_raw_entry] returns both as separate slots - innermost
+   (where the allocation instruction itself sits, often a stdlib file) first,
+   outermost (the actual caller) later. Prefer the first slot in one of our
+   own source files, since that's the line a reader actually wrote; only
+   fall back to the innermost slot with any debug info (the old behavior) if
+   none of them are ours - e.g. a call site that never leaves the stdlib. *)
+let call_site_to_string (site : Printexc.raw_backtrace_entry) : string =
+  match Printexc.backtrace_slots_of_raw_entry site with
+  | None -> "<no debug info>"
+  | Some slots ->
+    let describe i =
+      match Printexc.Slot.location slots.(i) with
+      | None -> None
+      | Some loc ->
+        let name =
+          match Printexc.Slot.name slots.(i) with
+          | Some n -> n
+          | None -> "?"
+        in
+        Some (Printf.sprintf "%s:%d (%s)" loc.filename loc.line_number name)
+    in
+    let rec find_own i =
+      if i >= Array.length slots
+      then None
+      else (
+        match Printexc.Slot.location slots.(i) with
+        | Some loc when is_own_source_file loc.filename -> describe i
+        | Some _ | None -> find_own (i + 1))
+    in
+    let rec find_any i =
+      if i >= Array.length slots
+      then "<unknown location>"
+      else (
+        match describe i with
+        | Some s -> s
+        | None -> find_any (i + 1))
+    in
+    (match find_own 0 with
+     | Some s -> s
+     | None -> find_any 0)
+;;
+
+(* Structured leak-report data, kept separate from how it's displayed: a
+   list of already-symbolicated entries, sorted by outstanding words
+   descending. [to_string] is one way to read it (today's console/demo use);
+   a future UI component reads [Entry.t]/[t] directly instead of parsing
+   printed text. *)
+module Leak_report = struct
+  module Entry = struct
+    type t =
+      { call_site : string
+      ; outstanding_allocs : int
+      ; outstanding_words : int
+      }
+  end
+
+  type t = Entry.t list
+
+  let create () : t =
+    let entries =
+      Hashtbl.fold
+        (fun call_site (entry : Site_stats.t) acc ->
+          if entry.outstanding_words <> 0 || entry.outstanding_allocs <> 0
+          then
+            { Entry.call_site = call_site_to_string call_site
+            ; outstanding_allocs = entry.outstanding_allocs
+            ; outstanding_words = entry.outstanding_words
+            }
+            :: acc
+          else acc)
+        outstanding_by_site
+        []
+    in
+    List.sort
+      (fun (a : Entry.t) (b : Entry.t) -> Int.compare b.outstanding_words a.outstanding_words)
+      entries
+  ;;
+
+  let to_string (t : t) : string =
+    let buf = Buffer.create 256 in
+    Buffer.add_string
+      buf
+      "[profile] leak report - live allocations by call site (whole program)\n";
+    List.iter
+      (fun (e : Entry.t) ->
+        Buffer.add_string
+          buf
+          (Printf.sprintf
+             "  %-50s %8d allocs %10d words\n"
+             e.call_site
+             e.outstanding_allocs
+             e.outstanding_words))
+      t;
+    Buffer.contents buf
+  ;;
+end
 
 let start_gc_tracker () : t =
   let current_stats = current_stat () in
   if not !active
   then (
     let tracker =
-      { Gc.Memprof.null_tracker with
-        alloc_minor = alloc_minor_impl
+      { Gc.Memprof.alloc_minor = alloc_minor_impl
       ; alloc_major = alloc_major_impl
+      ; promote = promote_impl
+      ; dealloc_minor = dealloc_impl
+      ; dealloc_major = dealloc_impl
       }
     in
     active := true;
+    (* callstack_size defaults to max_int (the whole stack) if unspecified.
+       call_site_of now walks outward from the innermost frame looking for
+       the first one in our own source, so it genuinely needs the full
+       backtrace available, not just the top couple of frames - left at the
+       default deliberately, rather than an arbitrary cap that could hide a
+       call site buried behind several stdlib combinator layers. *)
     { memprof = Some (Gc.Memprof.start ~sampling_rate:1.0 tracker)
     ; baseline_stats = current_stats
     })
@@ -204,36 +486,32 @@ let start_gc_tracker () : t =
 ;;
 
 let stop_gc_tracker (input : t) : Stat.t =
-  set_print_stats false;
   let { memprof = profiler; baseline_stats } = input in
-  let final_stats = Stat.diff (current_stat ()) baseline_stats in
-  if !print_stats
-  then
-    Printf.printf
-      "[profile] minor allocations: %d (%d words) \n\
-      \ minor\n\
-      \     sizes: %s \n\
-      \ major  allocations: %d (%d words) \n\
-      \ major sizes: %s \n\n\
-      \     major heap growth: %d  words \n\
-      \ GC cycles: %d minor, %d major\n\
-      \ %!"
-      final_stats.minor.allocs
-      final_stats.minor.words
-      (Stat.Counts.Sizes.to_string final_stats.minor.sizes)
-      final_stats.major.allocs
-      final_stats.major.words
-      (Stat.Counts.Sizes.to_string final_stats.major.sizes)
-      final_stats.gc.peak_major_heap_words
-      final_stats.gc.minor_collections
-      final_stats.gc.major_collections;
+  (* Deactivate the tracker BEFORE computing anything below. current_stat
+     ()'s own bookkeeping (Gc.quick_stat (), the Sizes.copy array copies)
+     allocates - and until this moved above it, it ran while this exact
+     tracker was still active, sampling its own bookkeeping as if it were
+     the profiled function's work. Confirmed by measurement: every bracket
+     added ~314 words of self-observation (most of it building the printed
+     report this function used to produce itself), landing (after walking
+     past runtime/'s own frames) on whichever call site sat just outside
+     runtime/ in the backtrace - entirely unrelated to what the profiled
+     function itself allocated. Discarding first, before any of that
+     bookkeeping runs, removes the self-observation at the source instead
+     of filtering it out after the fact. *)
   (match profiler with
-   | None -> ()
    | Some tracker ->
      Gc.Memprof.stop ();
-     Gc.Memprof.discard tracker;
+     Gc.Memprof.discard tracker
+   | None -> ());
+  let final_stats = Stat.diff (current_stat ()) baseline_stats in
+  (match profiler with
+   | None -> ()
+   | Some _ ->
      active := false;
-     global_minor := Stat.Counts.zero ();
-     global_major := Stat.Counts.zero ());
+     global_minor_counts := Stat.Counts.zero ();
+     global_major_counts := Stat.Counts.zero ();
+     global_live_words := 0;
+     global_live_allocs := 0);
   final_stats
 ;;

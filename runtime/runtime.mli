@@ -2,6 +2,7 @@ module Quota = Quota
 module Measurement = Measurement
 module Os_counters = Os_counters
 module Vma_snapshot = Vma_snapshot
+module Memprof = Memprof
 
 val set_default_quota : Quota.t -> unit
 
