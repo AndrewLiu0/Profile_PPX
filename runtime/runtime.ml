@@ -3,6 +3,7 @@ module Measurement = Measurement
 module Os_counters = Os_counters
 module Vma_snapshot = Vma_snapshot
 module Memprof = Memprof
+module Trace = Trace
 
 (* True while a [bench] measurement is running. Recursive calls (and calls to
    other profiled functions made during the measurement) must run plain*)
@@ -33,6 +34,7 @@ let bench ~file ~line ~function_name f =
             ~baseline:vma_before
             ~current:(Vma_snapshot.snapshot ())
         in
+        Trace.record ~file ~line ~function_name measurement;
         Printf.eprintf
           "[profile] %s:%d %s\n\
           \  rss %+dKiB (peak %+dKiB, anon %+dKiB, file %+dKiB, shmem \

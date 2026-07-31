@@ -2,7 +2,7 @@
 opam-version: "2.0"
 depends: [
   "ocaml" {>= "5.2.0"}
-  "dune" {>= "3.0"}
+  "dune" {>= "3.17"}
   "ocaml-lsp-server"
   "ocamlformat"
   "ppxlib"

@@ -47,8 +47,8 @@ module Stat : sig
 
       Only counters that accumulate per call belong here — the regression
       fits [value = slope * runs], so running maxima like
-      [peak_major_heap_words] would produce a meaningless slope and must be
-      reported separately. *)
+      [peak_major_heap_words] would produce a meaningless slope and go in
+      [summary_metrics] instead. *)
   val metrics : t -> (string * float) list
   val to_string : t -> string
   (** Human-readable rendering of one bracket's counts ([minor]/[major]
@@ -57,6 +57,14 @@ module Stat : sig
       it just returns a [Stat.t] - so a caller renders it with this, however
       and whenever it likes (a console line today, structured data for a
       future UI, or not at all). *)
+
+  (** The stats no regression fits, as [(name, value)] rows: values that
+      summarize a window rather than accumulate over calls. Today that is
+      ["peak_heap_words"] — the process's peak major-heap size as of the
+      window's end (the GC reports it as a running max, so it cannot be
+      windowed). Aggregate across samples with max, never sum; new
+      non-additive stats extend this list. *)
+  val summary_metrics : t -> (string * float) list
 end
 
 type t

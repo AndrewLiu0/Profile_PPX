@@ -108,10 +108,11 @@ module Stat = struct
       }
     ;;
 
-    (* peak_major_heap_words is a running max, diff is usually 0 *)
+    (* peak_major_heap_words is a running max, not a counter: subtracting
+       gives a meaningless (usually 0) number, so the window's "diff"
+       keeps the max as of its end. *)
     let diff (current : t) (smaller : t) : t =
-      { peak_major_heap_words =
-          current.peak_major_heap_words - smaller.peak_major_heap_words
+      { peak_major_heap_words = current.peak_major_heap_words
       ; minor_collections =
           current.minor_collections - smaller.minor_collections
       ; major_collections =
@@ -159,7 +160,7 @@ module Stat = struct
   ;;
 
   (* Additive counters only (see the .mli): peak_major_heap_words is a
-     running max, so it stays out. *)
+     running max, so it reports through [summary_metrics] instead. *)
   let metrics (t : t) : (string * float) list =
     [ "minor_allocs", float_of_int t.minor.allocs
     ; "minor_words", float_of_int t.minor.words
@@ -189,6 +190,10 @@ module Stat = struct
       t.gc.major_collections
       t.live.live_allocs
       t.live.live_words
+  ;;
+
+  let summary_metrics (t : t) : (string * float) list =
+    [ "peak_heap_words", float_of_int t.gc.peak_major_heap_words ]
   ;;
 end
 

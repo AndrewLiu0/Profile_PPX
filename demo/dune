@@ -1,5 +1,5 @@
-(executable
- (name demo)
+(executables
+ (names demo light)
  (libraries core unix runtime)
  (preprocess
   (pps ppx_jane ppx_profile)))
