@@ -26,11 +26,17 @@ let%profile alloc_large n =
   arr.(n - 1)
 ;;
 
+(* A sixth binding so the viewer's case pagination has a second page. *)
+let%profile join_words n =
+  String.length (String.concat "," (List.init n string_of_int))
+;;
+
 let () =
   Runtime.set_default_quota (Runtime.Quota.Num_calls 1);
   Printf.printf "fib 3 = %d\n" (fib 3);
   Printf.printf "fib_iter 3 = %d\n" (fib_iter 3);
   Printf.printf "sum = %d\n" (slow_sum 2 3);
   Printf.printf "fast_sum = %d\n" (fast_sum 2 3);
-  Printf.printf "alloc_large = %d\n" (alloc_large 1000000)
+  Printf.printf "alloc_large = %d\n" (alloc_large 1000000);
+  Printf.printf "join_words = %d\n" (join_words 50)
 ;;
