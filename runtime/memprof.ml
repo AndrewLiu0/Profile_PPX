@@ -45,6 +45,7 @@ module Stat = struct
           smaller
       ;;
 
+
       let bucket_label (k : int) : string =
         if k = 0
         then "1w"
@@ -61,6 +62,7 @@ module Stat = struct
         String.concat ", " !parts
       ;;
     end
+      
 
     module Sizes = Log2_sizes
 
@@ -136,6 +138,18 @@ module Stat = struct
     ; major = Counts.diff current.major smaller.major
     ; gc = Gc_counters.diff current.gc smaller.gc
     }
+  ;;
+
+  (* Additive counters only (see the .mli): peak_major_heap_words is a
+     running max, so it stays out. *)
+  let metrics (t : t) : (string * float) list =
+    [ "minor_allocs", float_of_int t.minor.allocs
+    ; "minor_words", float_of_int t.minor.words
+    ; "major_allocs", float_of_int t.major.allocs
+    ; "major_words", float_of_int t.major.words
+    ; "minor_gcs", float_of_int t.gc.minor_collections
+    ; "major_gcs", float_of_int t.gc.major_collections
+    ]
   ;;
 end
 
