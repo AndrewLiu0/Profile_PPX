@@ -97,6 +97,27 @@ let per_call_slopes t =
     name, slope_per_call t ~response:name)
 ;;
 
+(* Summary metrics are running maxima, not counters: each sample carries
+   the value as of its end, and the measurement reports the largest seen. *)
+let summary t =
+  if sample_count t = 0
+  then []
+  else
+    List.map
+      (Memprof.Stat.summary_metrics t.samples.(0).memprof_stats)
+      ~f:(fun (name, first) ->
+        ( name
+        , Array.fold t.samples ~init:first ~f:(fun acc s ->
+            match
+              List.Assoc.find
+                (Memprof.Stat.summary_metrics s.memprof_stats)
+                name
+                ~equal:String.equal
+            with
+            | Some v -> Float.max acc v
+            | None -> acc) ))
+;;
+
 (* Pick a readable unit for a per-call time: 1355.2 ns reads better as
    "1.36us", and 50_194_925.6 ns as "50.19ms" *)
 let nanos_to_string_hum nanos =
@@ -142,11 +163,23 @@ let to_string_hum t =
         Some
           (sprintf "%s: %s %s/call" t.name (count_to_string_hum slope) name)
   in
-  String.concat ~sep:"\n" (List.filter_map (per_call_slopes t) ~f:line)
+  String.concat
+    ~sep:"\n"
+    (List.filter_map (per_call_slopes t) ~f:line
+     @ List.map (summary t) ~f:(fun (name, v) ->
+         sprintf "%s: %s %s" t.name (count_to_string_hum v) name))
 ;;
 
-(* TODO: export for when we are ready to visualize results *)
-let to_yojson t : Yojson.Safe.t =
+(* The two halves of the JSON export, exposed separately so [Trace] can
+   assemble babel_trace.json shelves (which add file/line and rename
+   "name" to "function") from the same encoding. *)
+let per_call_to_yojson t : Yojson.Safe.t =
+  `Assoc
+    (List.map (per_call_slopes t) ~f:(fun (name, slope) ->
+       name, `Float slope))
+;;
+
+let samples_to_yojson t : Yojson.Safe.t =
   let names = metric_names t in
   let sample_to_json (s : Sample_structure.t) =
     `Assoc
@@ -154,14 +187,19 @@ let to_yojson t : Yojson.Safe.t =
        :: List.map names ~f:(fun name -> name, `Float (column_value s name))
       )
   in
+  `List (Array.to_list (Array.map t.samples ~f:sample_to_json))
+;;
+
+let summary_to_yojson t : Yojson.Safe.t =
+  `Assoc (List.map (summary t) ~f:(fun (name, v) -> name, `Float v))
+;;
+
+let to_yojson t : Yojson.Safe.t =
   `Assoc
     [ "name", `String t.name
-    ; ( "per_call"
-      , `Assoc
-          (List.map (per_call_slopes t) ~f:(fun (name, slope) ->
-             name, `Float slope)) )
-    ; ( "samples"
-      , `List (Array.to_list (Array.map t.samples ~f:sample_to_json)) )
+    ; "per_call", per_call_to_yojson t
+    ; "summary", summary_to_yojson t
+    ; "samples", samples_to_yojson t
     ]
 ;;
 

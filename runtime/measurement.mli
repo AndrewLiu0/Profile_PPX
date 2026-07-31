@@ -47,21 +47,41 @@ val per_call_slopes : t -> (string * float) list
     [per_call_slopes]' ["nanos"] entry. *)
 val ns_per_call : t -> float
 
+(** [Memprof.Stat.summary_metrics] aggregated across samples by max (they
+    are running maxima, e.g. peak heap size). Reported beside the fitted
+    slopes, never fed to [fit]. *)
+val summary : t -> (string * float) list
+
 (** One line per fitted slope, time first; the metric name is the unit,
     large counts get k/M/G suffixes, and metrics whose slope rounds to
-    0.00 are omitted:
+    0.00 are omitted. The summary metrics follow, one line each:
     {v
      fib: 1.36us/call (750 samples)
      fib: 4.00 minor_allocs/call
      fib: 12.04 minor_words/call
+     fib: 2.61M peak_heap_words
     v} *)
 val to_string_hum : t -> string
 
+(** [{"nanos": 1960.0, "minor_words": 12.04, ...}] — each metric's fitted
+    slope. One half of [to_yojson], exposed so [Trace] can assemble
+    babel_trace.json shelves from the same encoding. *)
+val per_call_to_yojson : t -> Yojson.Safe.t
+
+(** [[{"runs": 3, "nanos": 6198.0, "minor_words": 66.0, ...}, ...]] — the
+    raw scatter points, one row per sample. *)
+val samples_to_yojson : t -> Yojson.Safe.t
+
+(** [{"peak_heap_words": 2611200.0}] — [summary]'s rows, the metrics that
+    live outside the regression. *)
+val summary_to_yojson : t -> Yojson.Safe.t
+
 (** For the visualization pipeline:
     [{"name": ..., "per_call": {"nanos": ..., "minor_words": ..., ...},
+      "summary": {"peak_heap_words": ...},
       "samples": [{"runs": 3, "nanos": 41.0, "minor_words": 12.0, ...}]}]
     [samples] are the raw scatter points; [per_call] holds each metric's
-    fitted slope. *)
+    fitted slope; [summary] the unfitted metrics. *)
 val to_yojson : t -> Yojson.Safe.t
 
 val save_json : t -> filename:string -> unit

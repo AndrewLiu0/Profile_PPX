@@ -1,0 +1,71 @@
+open Core
+
+type entry =
+  { file : string
+  ; line : int
+  ; function_name : string
+  ; measurement : Measurement.t
+  }
+
+(* Prepended as measurements finish, so this holds them newest-first. *)
+let entries : entry list ref = ref []
+
+let record ~file ~line ~function_name measurement =
+  entries := { file; line; function_name; measurement } :: !entries
+;;
+
+let env_var = "PROFILE_TRACE"
+
+(* babel_trace.json: a wall per source file in first-measured order, a
+   shelf per profiled binding sorted by line. A binding measured more than
+   once (the profiled function re-entered from the top level) keeps only
+   its latest measurement — one shelf per binding is the contract. *)
+let to_yojson () : Yojson.Safe.t =
+  let in_order = List.rev !entries in
+  let shelf_key e = e.file, e.line, e.function_name in
+  let key_equal (file, line, name) (file', line', name') =
+    String.equal file file' && line = line' && String.equal name name'
+  in
+  let latest_per_shelf =
+    List.fold in_order ~init:[] ~f:(fun acc e ->
+      (shelf_key e, e) :: List.Assoc.remove acc (shelf_key e) ~equal:key_equal)
+    |> List.rev_map ~f:snd
+  in
+  let files_in_order =
+    List.fold latest_per_shelf ~init:[] ~f:(fun acc e ->
+      if List.mem acc e.file ~equal:String.equal then acc else e.file :: acc)
+    |> List.rev
+  in
+  let shelf_to_json e =
+    `Assoc
+      [ "function", `String e.function_name
+      ; "line", `Int e.line
+      ; "per_call", Measurement.per_call_to_yojson e.measurement
+      ; "summary", Measurement.summary_to_yojson e.measurement
+      ; "samples", Measurement.samples_to_yojson e.measurement
+      ]
+  in
+  let wall_to_json file =
+    let shelves =
+      List.filter latest_per_shelf ~f:(fun e -> String.equal e.file file)
+      |> List.sort ~compare:(fun a b -> Int.compare a.line b.line)
+    in
+    `Assoc
+      [ "file", `String file
+      ; "shelves", `List (List.map shelves ~f:shelf_to_json)
+      ]
+  in
+  `Assoc [ "walls", `List (List.map files_in_order ~f:wall_to_json) ]
+;;
+
+let save ~filename = Yojson.Safe.to_file filename (to_yojson ())
+
+(* Exporting is opt-in via the environment so plain runs stay report-only:
+   the collector always accumulates (a handful of records), but only an
+   exit with [PROFILE_TRACE=path] set writes the file. *)
+let () =
+  at_exit (fun () ->
+    match Sys.getenv env_var with
+    | None -> ()
+    | Some filename -> save ~filename)
+;;
