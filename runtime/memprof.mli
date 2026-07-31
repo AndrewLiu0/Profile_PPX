@@ -1,5 +1,42 @@
 module Stat : sig
-  type t
+  module Counts : sig
+    (** Allocation-size histogram. Kept opaque - deliberately swappable
+        implementation (log2-bucketed today, could be a hashtable later) -
+        so only [to_string] is exposed, not the underlying buckets. *)
+    module Sizes : sig
+      type t
+
+      val to_string : t -> string
+    end
+
+    type t =
+      { mutable allocs : int
+      ; mutable words : int
+      ; sizes : Sizes.t
+      }
+  end
+
+  module Gc_counters : sig
+    type t =
+      { peak_major_heap_words : int (** A running max: usually 0 when diffed. *)
+      ; minor_collections : int
+      ; major_collections : int
+      }
+  end
+
+  module Live : sig
+    type t =
+      { live_words : int (** Allocated but not yet observed dead - not the same as reachable. *)
+      ; live_allocs : int
+      }
+  end
+
+  type t =
+    { minor : Counts.t
+    ; major : Counts.t
+    ; gc : Gc_counters.t
+    ; live : Live.t
+    }
 
   val zero : unit -> t
 
@@ -13,10 +50,37 @@ module Stat : sig
       [peak_major_heap_words] would produce a meaningless slope and must be
       reported separately. *)
   val metrics : t -> (string * float) list
+  val to_string : t -> string
+  (** Human-readable rendering of one bracket's counts ([minor]/[major]
+      allocations and their size histograms, GC cycle counts, [live]
+      allocations not yet proven dead). {!stop_gc_tracker} never prints -
+      it just returns a [Stat.t] - so a caller renders it with this, however
+      and whenever it likes (a console line today, structured data for a
+      future UI, or not at all). *)
 end
 
 type t
 
-val set_print_stats : bool -> unit
 val start_gc_tracker : unit -> t
+
 val stop_gc_tracker : t -> Stat.t
+(** Never prints. Returns the bracket's stats as data; call {!Stat.to_string}
+    if you want a console line. *)
+
+module Leak_report : sig
+  module Entry : sig
+    type t =
+      { call_site : string (** already symbolicated, e.g. ["demo/demo.ml:50 (Foo.bar)"] *)
+      ; outstanding_allocs : int
+      ; outstanding_words : int
+      }
+  end
+
+  type t = Entry.t list
+
+  val create : unit -> t
+  (** Snapshots the current whole-program leak table. *)
+
+  val to_string : t -> string
+  (** One line per entry, in the order [create] returned them. *)
+end

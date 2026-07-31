@@ -2,6 +2,7 @@ module Quota = Quota
 module Measurement = Measurement
 module Os_counters = Os_counters
 module Vma_snapshot = Vma_snapshot
+module Memprof = Memprof
 
 (* True while a [bench] measurement is running. Recursive calls (and calls to
    other profiled functions made during the measurement) must run plain*)
