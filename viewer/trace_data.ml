@@ -13,6 +13,20 @@ module Sample = struct
   let value t ~metric = List.Assoc.find t.metrics metric ~equal:String.equal
 end
 
+(* One allocating call site this shelf's binding left outstanding. Not a
+   binding itself: it is wherever the allocation happened, which may be a
+   caller's line, and one binding usually owns several. Where the
+   [live_words] book says how much a call retains, these say where. *)
+module Leak = struct
+  type t =
+    { site : string (* display form, e.g. "demo/demo.ml:42 (Demo.log_event)" *)
+    ; file : string option
+    ; line : int option
+    ; allocs : int
+    ; words : int
+    }
+end
+
 module Shelf = struct
   type t =
     { function_name : string
@@ -20,6 +34,7 @@ module Shelf = struct
     ; per_call : (string * float) list (* export order: nanos first *)
     ; summary : (string * float) list (* the metrics no regression fits *)
     ; samples : Sample.t list
+    ; leaks : Leak.t list (* biggest first *)
     }
 end
 
@@ -69,6 +84,27 @@ let parse_exn json_text =
            |> List.filter_map ~f:(fun (name, v) ->
              Option.map (number v) ~f:(fun v -> name, v)))
     ; samples = member "samples" j |> to_list |> List.map ~f:sample
+    ; leaks =
+        (* absent in traces written before per-shelf leaks existed *)
+        (match member "leaks" j with
+         | `Null -> []
+         | l ->
+           to_list l
+           |> List.map ~f:(fun e ->
+             let str name =
+               match member name e with
+               | `String s -> Some s
+               | _ -> None
+             in
+             { Leak.site = Option.value (str "site") ~default:"<unknown location>"
+             ; file = str "file"
+             ; line =
+                 (match member "line" e with
+                  | `Int i -> Some i
+                  | _ -> None)
+             ; allocs = member "allocs" e |> to_int
+             ; words = member "words" e |> to_int
+             }))
     }
   in
   let wall j =

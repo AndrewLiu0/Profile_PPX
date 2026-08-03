@@ -237,6 +237,63 @@ let slope_line ~metric slope =
   else sprintf "slope %.2f / run" slope
 ;;
 
+(* The live_* books say how much a call retains; these say where it was
+   retained. Shown only on those books, since that is the question the
+   answer belongs to - on a nanos book the same list would be noise.
+
+   The site is the allocating line, which is often not the profiled
+   binding's own: walking out of the stdlib lands on whichever frame first
+   belongs to this project, so a caller's line can appear here. *)
+let leak_table (leaks : Trace_data.Leak.t list) =
+  let short site =
+    (* the display form is "file:line (Some__Long__Module.fn)"; the module
+       path is redundant next to the function name already in the title *)
+    match String.lsplit2 site ~on:'(' with
+    | Some (position, _) -> String.strip position
+    | None -> site
+  in
+  let rows =
+    List.map leaks ~f:(fun (l : Trace_data.Leak.t) ->
+      Vdom.Node.tr
+        [ Vdom.Node.td [ Vdom.Node.text (short l.site) ]
+        ; Vdom.Node.td
+            ~attrs:
+              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+            [ Vdom.Node.text (Int.to_string l.allocs) ]
+        ; Vdom.Node.td
+            ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+            [ Vdom.Node.text (Hum.grouped_int (Float.of_int l.words) ^ " w") ]
+        ])
+  in
+  Vdom.Node.div
+    [ Vdom.Node.div
+        ~attrs:
+          [ Vdom.Attr.create
+              "style"
+              "margin-top:14px;margin-bottom:6px;font-size:13px;color:var(--color-neutral-700)"
+          ]
+        [ Vdom.Node.text "Still outstanding, by allocating line" ]
+    ; Vdom.Node.create
+        "table"
+        ~attrs:[ Vdom.Attr.class_ "table" ]
+        [ Vdom.Node.create
+            "thead"
+            ~attrs:[]
+            [ Vdom.Node.tr
+                [ Vdom.Node.th [ Vdom.Node.text "Site" ]
+                ; Vdom.Node.th
+                    ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+                    [ Vdom.Node.text "Allocs" ]
+                ; Vdom.Node.th
+                    ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+                    [ Vdom.Node.text "Words" ]
+                ]
+            ]
+        ; Vdom.Node.create "tbody" ~attrs:[] rows
+        ]
+    ]
+;;
+
 (* The modal. [wall] provides context (the thickness scale); [shelf] is
    the open book's own shelf, passed in rather than looked up by name so
    duplicate function names can't resolve to the wrong one. *)
@@ -346,6 +403,10 @@ let view ~(wall : Trace_data.Wall.t) ~(shelf : Trace_data.Shelf.t) ~(id : Book_i
                   ~attrs:[ Vdom.Attr.class_ "babel-dialog-right" ]
                   [ card
                   ; sample_table ~metric:id.metric ~points
+                  ; (if String.is_prefix id.metric ~prefix:"live_"
+                        && not (List.is_empty shelf.leaks)
+                     then leak_table shelf.leaks
+                     else Vdom.Node.none)
                   ; Vdom.Node.div
                       ~attrs:[ Vdom.Attr.class_ "dialog-actions" ]
                       [ Vdom.Node.button

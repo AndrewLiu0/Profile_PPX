@@ -5,13 +5,16 @@ type entry =
   ; line : int
   ; function_name : string
   ; measurement : Measurement.t
+  ; leaks : Memprof.Leak_report.t
+    (* what this binding left outstanding, by allocating call site -
+       already narrowed to this call's window by [Runtime.bench] *)
   }
 
 (* Prepended as measurements finish, so this holds them newest-first. *)
 let entries : entry list ref = ref []
 
-let record ~file ~line ~function_name measurement =
-  entries := { file; line; function_name; measurement } :: !entries
+let record ~file ~line ~function_name ~leaks measurement =
+  entries := { file; line; function_name; measurement; leaks } :: !entries
 ;;
 
 let env_var = "PROFILE_TRACE"
@@ -36,6 +39,30 @@ let to_yojson () : Yojson.Safe.t =
       if List.mem acc e.file ~equal:String.equal then acc else e.file :: acc)
     |> List.rev
   in
+  (* A leak entry is keyed by allocating call site, which is not the same
+     thing as the binding it hangs under: the site may be a line no
+     [let%profile] wraps (a caller's line, reached by walking out of the
+     stdlib), and one binding usually owns several. What makes the nesting
+     honest is that [Runtime.bench] has already narrowed each list to the
+     window of one profiled call, so every entry here was retained by this
+     shelf's binding. Position is exported in parts so a consumer can place
+     an entry by file and line without parsing the display string. *)
+  let leak_to_json (e : Memprof.Leak_report.Entry.t) =
+    let position =
+      match e.location with
+      | None -> []
+      | Some l ->
+        [ "file", `String l.Memprof.Site_location.file
+        ; "line", `Int l.line
+        ; "function", `String l.function_name
+        ]
+    in
+    `Assoc
+      ((("site", `String e.call_site) :: position)
+       @ [ "allocs", `Int e.outstanding_allocs
+         ; "words", `Int e.outstanding_words
+         ])
+  in
   let shelf_to_json e =
     `Assoc
       [ "function", `String e.function_name
@@ -43,6 +70,7 @@ let to_yojson () : Yojson.Safe.t =
       ; "per_call", Measurement.per_call_to_yojson e.measurement
       ; "summary", Measurement.summary_to_yojson e.measurement
       ; "samples", Measurement.samples_to_yojson e.measurement
+      ; "leaks", `List (List.map e.leaks ~f:leak_to_json)
       ]
   in
   let wall_to_json file =

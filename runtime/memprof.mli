@@ -75,10 +75,25 @@ val stop_gc_tracker : t -> Stat.t
 (** Never prints. Returns the bracket's stats as data; call {!Stat.to_string}
     if you want a console line. *)
 
+(** A call site's source position in parts. Exposed so consumers can group
+    leak entries by file or line without parsing {!Leak_report.Entry.call_site}
+    back apart. *)
+module Site_location : sig
+  type t =
+    { file : string
+    ; line : int
+    ; function_name : string
+    }
+end
+
 module Leak_report : sig
   module Entry : sig
     type t =
       { call_site : string (** already symbolicated, e.g. ["demo/demo.ml:50 (Foo.bar)"] *)
+      ; location : Site_location.t option
+        (** the same position in parts; [None] only when the site could not
+            be symbolicated, which [call_site] renders as
+            ["<unknown location>"] *)
       ; outstanding_allocs : int
       ; outstanding_words : int
       }
@@ -88,6 +103,16 @@ module Leak_report : sig
 
   val create : unit -> t
   (** Snapshots the current whole-program leak table. *)
+
+  val diff : baseline:t -> current:t -> t
+  (** What happened between two {!create} snapshots, keeping only call sites
+      that grew. Every change to the underlying table happens inside a
+      {!start_gc_tracker}/{!stop_gc_tracker} bracket, so bracketing a pair of
+      snapshots around one profiled call attributes retention to that call,
+      and summing every window's delta returns the whole-program totals.
+
+      Sites that shrank are dropped, not reported negative: a decrease means
+      this window collected blocks an earlier one allocated. *)
 
   val to_string : t -> string
   (** One line per entry, in the order [create] returned them. *)

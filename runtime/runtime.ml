@@ -23,6 +23,13 @@ let bench ~file ~line ~function_name f =
       (fun () ->
         let os_before = Os_counters.snapshot () in
         let vma_before = Vma_snapshot.snapshot () in
+        (* Bracketing the leak table around this whole call - the direct
+           run plus every batch [Measurement.measure] takes - attributes
+           what stayed outstanding to this binding rather than to the
+           program at large. Safe to snapshot here and below: no tracker is
+           active at either point, so building the (symbolicating, and
+           itself allocating) snapshot cannot pollute what it measures. *)
+        let leaks_before = Memprof.Leak_report.create () in
         let result = f () in
         let measurement =
           Measurement.measure ~quota:!default_quota ~name:function_name (fun () ->
@@ -34,7 +41,12 @@ let bench ~file ~line ~function_name f =
             ~baseline:vma_before
             ~current:(Vma_snapshot.snapshot ())
         in
-        Trace.record ~file ~line ~function_name measurement;
+        let leaks =
+          Memprof.Leak_report.diff
+            ~baseline:leaks_before
+            ~current:(Memprof.Leak_report.create ())
+        in
+        Trace.record ~file ~line ~function_name ~leaks measurement;
         Printf.eprintf
           "[profile] %s:%d %s\n\
           \  rss %+dKiB (peak %+dKiB, anon %+dKiB, file %+dKiB, shmem \
