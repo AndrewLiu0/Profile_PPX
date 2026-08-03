@@ -237,6 +237,70 @@ let slope_line ~metric slope =
   else sprintf "slope %.2f / run" slope
 ;;
 
+(* The size histogram, as bars in the heap the open book belongs to: a
+   minor_* book gets the minor distribution, a major_* book the major one.
+   Where [minor_words] is one number - everything added up - this is the
+   shape behind it, which is what separates "many small blocks" from "one
+   enormous one" at identical totals.
+
+   Bars are plain divs scaled against the largest bucket, not SVG: the
+   chart above needs real coordinates, a bar list does not. Counts are
+   totals across the run's samples, not per call, so they are labelled
+   as blocks rather than given a per-call unit. *)
+let size_histogram ~(heap : string) (buckets : Trace_data.Size_bucket.t list) =
+  let biggest =
+    List.map buckets ~f:(fun (b : Trace_data.Size_bucket.t) -> b.count)
+    |> List.max_elt ~compare:Int.compare
+    |> Option.value ~default:1
+  in
+  let row (b : Trace_data.Size_bucket.t) =
+    let pct = Float.of_int b.count /. Float.of_int (Int.max 1 biggest) *. 100. in
+    Vdom.Node.div
+      ~attrs:
+        [ Vdom.Attr.create
+            "style"
+            "display:grid;grid-template-columns:104px 1fr 34px;align-items:center;gap:8px;margin-bottom:3px"
+        ]
+      [ Vdom.Node.div
+          ~attrs:
+            [ Vdom.Attr.create
+                "style"
+                "font-size:12px;color:var(--color-neutral-700);text-align:right"
+            ]
+          [ Vdom.Node.text b.bucket ]
+      ; Vdom.Node.div
+          ~attrs:
+            [ Vdom.Attr.create
+                "style"
+                "background:var(--color-neutral-200);border-radius:2px;height:12px"
+            ]
+          [ Vdom.Node.div
+              ~attrs:
+                [ Vdom.Attr.create
+                    "style"
+                    (sprintf
+                       "width:%.1f%%;height:12px;border-radius:2px;background:var(--color-accent,#8a6d3b)"
+                       (Float.max pct 2.))
+                ]
+              []
+          ]
+      ; Vdom.Node.div
+          ~attrs:[ Vdom.Attr.create "style" "font-size:12px;text-align:right" ]
+          [ Vdom.Node.text (Int.to_string b.count) ]
+      ]
+  in
+  Vdom.Node.div
+    [ Vdom.Node.div
+        ~attrs:
+          [ Vdom.Attr.create
+              "style"
+              "margin-top:14px;margin-bottom:6px;font-size:13px;color:var(--color-neutral-700)"
+          ]
+        [ Vdom.Node.text (sprintf "%s allocations by size (blocks, whole run)" heap) ]
+    ; Vdom.Node.div (List.map buckets ~f:row)
+    ]
+;;
+
 (* The live_* books say how much a call retains; these say where it was
    retained. Shown only on those books, since that is the question the
    answer belongs to - on a nanos book the same list would be noise.
@@ -407,6 +471,13 @@ let view ~(wall : Trace_data.Wall.t) ~(shelf : Trace_data.Shelf.t) ~(id : Book_i
                         && not (List.is_empty shelf.leaks)
                      then leak_table shelf.leaks
                      else Vdom.Node.none)
+                  ; (* a minor_*/major_* book shows its own heap's shape *)
+                    (match String.lsplit2 id.metric ~on:'_' with
+                     | None -> Vdom.Node.none
+                     | Some (heap, _) ->
+                       (match List.Assoc.find shelf.sizes heap ~equal:String.equal with
+                        | None | Some [] -> Vdom.Node.none
+                        | Some buckets -> size_histogram ~heap buckets))
                   ; Vdom.Node.div
                       ~attrs:[ Vdom.Attr.class_ "dialog-actions" ]
                       [ Vdom.Node.button

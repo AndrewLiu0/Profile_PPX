@@ -63,6 +63,24 @@ let to_yojson () : Yojson.Safe.t =
          ; "words", `Int e.outstanding_words
          ])
   in
+  (* The size histogram is the one output that is a distribution, not a
+     scalar, so it cannot ride [per_call]: those values are fitted slopes
+     and a fit needs a single number. It travels per shelf instead,
+     summed bucket-wise across the run's samples - counts from different
+     batch sizes add, and the shape is what the chart reads. *)
+  let sizes_to_json (m : Measurement.t) ~(heap : Memprof.Stat.t -> Memprof.Stat.Counts.t) =
+    let total =
+      Array.fold
+        m.samples
+        ~init:(Memprof.Stat.Counts.Sizes.zero ())
+        ~f:(fun acc (s : Sample_structure.t) ->
+          Memprof.Stat.Counts.Sizes.merge acc (heap s.memprof_stats).sizes)
+    in
+    `List
+      (Memprof.Stat.Counts.Sizes.to_buckets total
+       |> List.map ~f:(fun (label, count) ->
+         `Assoc [ "bucket", `String label; "count", `Int count ]))
+  in
   let shelf_to_json e =
     `Assoc
       [ "function", `String e.function_name
@@ -71,6 +89,11 @@ let to_yojson () : Yojson.Safe.t =
       ; "summary", Measurement.summary_to_yojson e.measurement
       ; "samples", Measurement.samples_to_yojson e.measurement
       ; "leaks", `List (List.map e.leaks ~f:leak_to_json)
+      ; ( "sizes"
+        , `Assoc
+            [ "minor", sizes_to_json e.measurement ~heap:(fun s -> s.minor)
+            ; "major", sizes_to_json e.measurement ~heap:(fun s -> s.major)
+            ] )
       ]
   in
   let wall_to_json file =

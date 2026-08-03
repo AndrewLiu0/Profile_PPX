@@ -1,10 +1,25 @@
 module Stat : sig
   module Counts : sig
-    (** Allocation-size histogram. Kept opaque - deliberately swappable
-        implementation (log2-bucketed today, could be a hashtable later) -
-        so only [to_string] is exposed, not the underlying buckets. *)
+    (** Allocation-size histogram: how many blocks fell in each size band,
+        the one profiler output that is a distribution rather than a
+        scalar - which is why it has no place in {!metrics} and travels its
+        own way to the export.
+
+        The representation stays opaque (log2-bucketed today, could be a
+        hashtable later). [to_buckets] does not change that: bucket labels
+        are strings, so a hashtable version would report exact sizes as
+        labels and satisfy the same signature. *)
     module Sizes : sig
       type t
+
+      val zero : unit -> t
+
+      val merge : t -> t -> t
+      (** Bucket-wise sum, for totalling a run's samples into one
+          distribution. *)
+
+      val to_buckets : t -> (string * int) list
+      (** Non-empty buckets as [(label, count)], smallest first. *)
 
       val to_string : t -> string
     end

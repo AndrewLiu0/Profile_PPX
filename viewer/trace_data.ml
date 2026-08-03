@@ -27,6 +27,16 @@ module Leak = struct
     }
 end
 
+(* One band of the allocation-size histogram. Unlike every other figure on
+   a shelf this is a distribution rather than a scalar, which is why it is
+   not a metric (and so cannot be a book — a book is one number). *)
+module Size_bucket = struct
+  type t =
+    { bucket : string (* opaque label, e.g. "2-2w", "8193-16384w" *)
+    ; count : int
+    }
+end
+
 module Shelf = struct
   type t =
     { function_name : string
@@ -35,6 +45,9 @@ module Shelf = struct
     ; summary : (string * float) list (* the metrics no regression fits *)
     ; samples : Sample.t list
     ; leaks : Leak.t list (* biggest first *)
+    ; sizes : (string * Size_bucket.t list) list
+      (* heap name -> buckets, smallest first; heap names are data, like
+         metric names, so a third heap would need no change here *)
     }
 end
 
@@ -105,6 +118,19 @@ let parse_exn json_text =
              ; allocs = member "allocs" e |> to_int
              ; words = member "words" e |> to_int
              }))
+    ; sizes =
+        (* absent in traces written before the histogram was exported *)
+        (match member "sizes" j with
+         | `Null -> []
+         | s ->
+           to_assoc s
+           |> List.map ~f:(fun (heap, buckets) ->
+             ( heap
+             , to_list buckets
+               |> List.map ~f:(fun b ->
+                 { Size_bucket.bucket = member "bucket" b |> to_string
+                 ; count = member "count" b |> to_int
+                 }) )))
     }
   in
   let wall j =

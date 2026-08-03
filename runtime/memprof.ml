@@ -9,6 +9,14 @@ module Stat = struct
       val copy : t -> t
       val bump : t -> int -> unit
       val diff : t -> t -> t
+      val merge : t -> t -> t
+
+      (** Non-empty buckets as [(label, count)], smallest first. Labels are
+          opaque strings, so this stays implementation-agnostic: a
+          hashtable version would return exact sizes as labels and satisfy
+          the same signature. *)
+      val to_buckets : t -> (string * int) list
+
       val to_string : t -> string
     end
 
@@ -46,20 +54,30 @@ module Stat = struct
       ;;
 
 
+      (* Histograms of the same shape add bucket-wise: summing a batch's
+         worth of samples gives the distribution over all of them. *)
+      let merge (a : t) (b : t) : t = Array.map2 ( + ) a b
+
       let bucket_label (k : int) : string =
         if k = 0
         then "1w"
         else Printf.sprintf "%d-%dw" ((1 lsl (k - 1)) + 1) (1 lsl k)
       ;;
 
-      let to_string (t : t) : string =
-        let parts = ref [] in
+      (* Descending loop with a prepend, so the result comes out ascending
+         by bucket - the order a reader (and a chart) wants. *)
+      let to_buckets (t : t) : (string * int) list =
+        let acc = ref [] in
         for i = num_buckets - 1 downto 0 do
-          if t.(i) <> 0
-          then
-            parts := Printf.sprintf "%s:%d" (bucket_label i) t.(i) :: !parts
+          if t.(i) <> 0 then acc := (bucket_label i, t.(i)) :: !acc
         done;
-        String.concat ", " !parts
+        !acc
+      ;;
+
+      let to_string (t : t) : string =
+        to_buckets t
+        |> List.map (fun (label, count) -> Printf.sprintf "%s:%d" label count)
+        |> String.concat ", "
       ;;
     end
       
