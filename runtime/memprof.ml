@@ -421,21 +421,42 @@ module Leak_report = struct
 
   type t = Entry.t list
 
+  (* Merged by symbolicated location, not by raw backtrace entry: several
+     distinct raw entries can resolve to the same source location (different
+     call paths reaching one line, or inlining collapsing frames), and
+     emitting them as separate rows splits one site's totals across
+     duplicate lines. That is not merely cosmetic: anything keying off the
+     displayed location - comparing two snapshots to see how a site grew,
+     say - would otherwise see one site twice per snapshot and read the
+     second row as a sudden shrink. *)
   let create () : t =
-    let entries =
-      Hashtbl.fold
-        (fun call_site (entry : Site_stats.t) acc ->
-          if entry.outstanding_words <> 0 || entry.outstanding_allocs <> 0
-          then
-            { Entry.call_site = call_site_to_string call_site
-            ; outstanding_allocs = entry.outstanding_allocs
-            ; outstanding_words = entry.outstanding_words
-            }
-            :: acc
-          else acc)
-        outstanding_by_site
-        []
-    in
+    let merged : (string, Entry.t) Hashtbl.t = Hashtbl.create 97 in
+    Hashtbl.iter
+      (fun call_site (entry : Site_stats.t) ->
+        if entry.outstanding_words <> 0 || entry.outstanding_allocs <> 0
+        then (
+          let location = call_site_to_string call_site in
+          match Hashtbl.find_opt merged location with
+          | None ->
+            Hashtbl.add
+              merged
+              location
+              { Entry.call_site = location
+              ; outstanding_allocs = entry.outstanding_allocs
+              ; outstanding_words = entry.outstanding_words
+              }
+          | Some existing ->
+            Hashtbl.replace
+              merged
+              location
+              { existing with
+                Entry.outstanding_allocs =
+                  existing.outstanding_allocs + entry.outstanding_allocs
+              ; outstanding_words =
+                  existing.outstanding_words + entry.outstanding_words
+              }))
+      outstanding_by_site;
+    let entries = Hashtbl.fold (fun _ entry acc -> entry :: acc) merged [] in
     List.sort
       (fun (a : Entry.t) (b : Entry.t) -> Int.compare b.outstanding_words a.outstanding_words)
       entries
