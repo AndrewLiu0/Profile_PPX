@@ -7,7 +7,10 @@
   ; each compile step's memory low (whole-program cps needs ~3.5GB and gets
   ; OOM-killed on this box). Plain flags (no :standard) also drop --pretty
   ; and inline source maps.
-  (flags (--effects=double-translation)))
+  (flags (--effects=double-translation))
+  ; OxCaml primitives the stock jsoo runtime does not implement; without
+  ; them the bundle raises Failure before it renders. See the file.
+  (javascript_files oxcaml_stubs.js))
  (libraries core bonsai_web virtual_dom yojson js_of_ocaml)
  (preprocess
   (pps ppx_jane js_of_ocaml-ppx)))
