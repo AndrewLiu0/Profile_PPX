@@ -237,6 +237,209 @@ let slope_line ~metric slope =
   else sprintf "slope %.2f / run" slope
 ;;
 
+(* The size histogram, as bars in the heap the open book belongs to: a
+   minor_* book gets the minor distribution, a major_* book the major one.
+   Where [minor_words] is one number - everything added up - this is the
+   shape behind it, which is what separates "many small blocks" from "one
+   enormous one" at identical totals.
+
+   Bars are plain divs scaled against the largest bucket, not SVG: the
+   chart above needs real coordinates, a bar list does not. Counts are
+   totals across the run's samples, not per call, so they are labelled
+   as blocks rather than given a per-call unit. *)
+let size_histogram ~(heap : string) (buckets : Trace_data.Size_bucket.t list) =
+  let biggest =
+    List.map buckets ~f:(fun (b : Trace_data.Size_bucket.t) -> b.count)
+    |> List.max_elt ~compare:Int.compare
+    |> Option.value ~default:1
+  in
+  let row (b : Trace_data.Size_bucket.t) =
+    let pct = Float.of_int b.count /. Float.of_int (Int.max 1 biggest) *. 100. in
+    Vdom.Node.div
+      ~attrs:
+        [ Vdom.Attr.create
+            "style"
+            "display:grid;grid-template-columns:104px 1fr 34px;align-items:center;gap:8px;margin-bottom:3px"
+        ]
+      [ Vdom.Node.div
+          ~attrs:
+            [ Vdom.Attr.create
+                "style"
+                "font-size:12px;color:var(--color-neutral-700);text-align:right"
+            ]
+          [ Vdom.Node.text b.bucket ]
+      ; Vdom.Node.div
+          ~attrs:
+            [ Vdom.Attr.create
+                "style"
+                "background:var(--color-neutral-200);border-radius:2px;height:12px"
+            ]
+          [ Vdom.Node.div
+              ~attrs:
+                [ Vdom.Attr.create
+                    "style"
+                    (sprintf
+                       "width:%.1f%%;height:12px;border-radius:2px;background:var(--color-accent,#8a6d3b)"
+                       (Float.max pct 2.))
+                ]
+              []
+          ]
+      ; Vdom.Node.div
+          ~attrs:[ Vdom.Attr.create "style" "font-size:12px;text-align:right" ]
+          [ Vdom.Node.text (Int.to_string b.count) ]
+      ]
+  in
+  Vdom.Node.div
+    [ Vdom.Node.div
+        ~attrs:
+          [ Vdom.Attr.create
+              "style"
+              "margin-top:14px;margin-bottom:6px;font-size:13px;color:var(--color-neutral-700)"
+          ]
+        [ Vdom.Node.text (sprintf "%s allocations by size (blocks, whole run)" heap) ]
+    ; Vdom.Node.div (List.map buckets ~f:row)
+    ]
+;;
+
+(* What the measured window's record constructions were made of, by
+   type - the answer no size- or backtrace-based view can give, since
+   both outlive the types they came from. Shown on the allocation books
+   (minor/major words and allocs), whose window and header-free word
+   basis it shares.
+
+   One caution, reflected in the caption: the counter is heap-blind and
+   window-wide - one table for the whole window, not one per heap - so
+   its rows compare against the minor and major books TOGETHER, and
+   even that total can come up short of the rows: the optimizer
+   stack-allocates records that never escape, which the source-level
+   count sees and no heap book ever will. Rows exceeding the open book
+   mean exactly that, not a counting bug.
+
+   The percentage is of the shelf's attributed words - a row the export
+   could not resolve (a bare site in angle brackets) has no size, prints
+   an em dash, and is excluded from the total it would distort. *)
+let types_table (types : Trace_data.Type_row.t list) =
+  let attributed =
+    List.sum
+      (module Int)
+      types
+      ~f:(fun (r : Trace_data.Type_row.t) -> Option.value r.words ~default:0)
+  in
+  let rows =
+    List.map types ~f:(fun (r : Trace_data.Type_row.t) ->
+      let words, share =
+        match r.words with
+        | None -> "—", "—"
+        | Some words ->
+          ( Hum.grouped_int (Float.of_int words) ^ " w"
+          , sprintf "%.1f%%" (100. *. Float.of_int words /. Float.of_int (Int.max 1 attributed)) )
+      in
+      Vdom.Node.tr
+        [ Vdom.Node.td [ Vdom.Node.text r.type_name ]
+        ; Vdom.Node.td
+            ~attrs:
+              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+            [ Vdom.Node.text (Hum.grouped_int (Float.of_int r.allocs)) ]
+        ; Vdom.Node.td
+            ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+            [ Vdom.Node.text words ]
+        ; Vdom.Node.td
+            ~attrs:
+              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+            [ Vdom.Node.text share ]
+        ])
+  in
+  let right_th label =
+    Vdom.Node.th
+      ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+      [ Vdom.Node.text label ]
+  in
+  Vdom.Node.div
+    [ Vdom.Node.div
+        ~attrs:
+          [ Vdom.Attr.create
+              "style"
+              "margin-top:14px;margin-bottom:6px;font-size:13px;color:var(--color-neutral-700)"
+          ]
+        [ Vdom.Node.text
+            "Record constructions by type (whole window, both heaps; stack \
+             allocation can put rows above the books)"
+        ]
+    ; Vdom.Node.create
+        "table"
+        ~attrs:[ Vdom.Attr.class_ "table" ]
+        [ Vdom.Node.create
+            "thead"
+            ~attrs:[]
+            [ Vdom.Node.tr
+                [ Vdom.Node.th [ Vdom.Node.text "Type" ]
+                ; right_th "Allocs"
+                ; right_th "Words"
+                ; right_th "Share"
+                ]
+            ]
+        ; Vdom.Node.create "tbody" ~attrs:[] rows
+        ]
+    ]
+;;
+
+(* The live_* books say how much a call retains; these say where it was
+   retained. Shown only on those books, since that is the question the
+   answer belongs to - on a nanos book the same list would be noise.
+
+   The site is the allocating line, which is often not the profiled
+   binding's own: walking out of the stdlib lands on whichever frame first
+   belongs to this project, so a caller's line can appear here. *)
+let leak_table (leaks : Trace_data.Leak.t list) =
+  let short site =
+    (* the display form is "file:line (Some__Long__Module.fn)"; the module
+       path is redundant next to the function name already in the title *)
+    match String.lsplit2 site ~on:'(' with
+    | Some (position, _) -> String.strip position
+    | None -> site
+  in
+  let rows =
+    List.map leaks ~f:(fun (l : Trace_data.Leak.t) ->
+      Vdom.Node.tr
+        [ Vdom.Node.td [ Vdom.Node.text (short l.site) ]
+        ; Vdom.Node.td
+            ~attrs:
+              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+            [ Vdom.Node.text (Int.to_string l.allocs) ]
+        ; Vdom.Node.td
+            ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+            [ Vdom.Node.text (Hum.grouped_int (Float.of_int l.words) ^ " w") ]
+        ])
+  in
+  Vdom.Node.div
+    [ Vdom.Node.div
+        ~attrs:
+          [ Vdom.Attr.create
+              "style"
+              "margin-top:14px;margin-bottom:6px;font-size:13px;color:var(--color-neutral-700)"
+          ]
+        [ Vdom.Node.text "Still outstanding, by allocating line" ]
+    ; Vdom.Node.create
+        "table"
+        ~attrs:[ Vdom.Attr.class_ "table" ]
+        [ Vdom.Node.create
+            "thead"
+            ~attrs:[]
+            [ Vdom.Node.tr
+                [ Vdom.Node.th [ Vdom.Node.text "Site" ]
+                ; Vdom.Node.th
+                    ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+                    [ Vdom.Node.text "Allocs" ]
+                ; Vdom.Node.th
+                    ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+                    [ Vdom.Node.text "Words" ]
+                ]
+            ]
+        ; Vdom.Node.create "tbody" ~attrs:[] rows
+        ]
+    ]
+;;
+
 (* The modal. [wall] provides context (the thickness scale); [shelf] is
    the open book's own shelf, passed in rather than looked up by name so
    duplicate function names can't resolve to the wrong one. *)
@@ -346,6 +549,26 @@ let view ~(wall : Trace_data.Wall.t) ~(shelf : Trace_data.Shelf.t) ~(id : Book_i
                   ~attrs:[ Vdom.Attr.class_ "babel-dialog-right" ]
                   [ card
                   ; sample_table ~metric:id.metric ~points
+                  ; (if String.is_prefix id.metric ~prefix:"live_"
+                        && not (List.is_empty shelf.leaks)
+                     then leak_table shelf.leaks
+                     else Vdom.Node.none)
+                  ; (* a minor_*/major_* book shows its own heap's shape *)
+                    (match String.lsplit2 id.metric ~on:'_' with
+                     | None -> Vdom.Node.none
+                     | Some (heap, _) ->
+                       (match List.Assoc.find shelf.sizes heap ~equal:String.equal with
+                        | None | Some [] -> Vdom.Node.none
+                        | Some buckets -> size_histogram ~heap buckets))
+                  ; (* ...and what those allocations were made of, where
+                       the type table resolved any. Allocation books
+                       only - a minor_gcs book counts GC cycles, and a
+                       construction table under it would be noise. *)
+                    (match String.lsplit2 id.metric ~on:'_' with
+                     | Some (("minor" | "major"), ("words" | "allocs"))
+                       when not (List.is_empty shelf.types) ->
+                       types_table shelf.types
+                     | Some _ | None -> Vdom.Node.none)
                   ; Vdom.Node.div
                       ~attrs:[ Vdom.Attr.class_ "dialog-actions" ]
                       [ Vdom.Node.button

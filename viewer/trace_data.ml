@@ -13,6 +13,46 @@ module Sample = struct
   let value t ~metric = List.Assoc.find t.metrics metric ~equal:String.equal
 end
 
+(* One allocating call site this shelf's binding left outstanding. Not a
+   binding itself: it is wherever the allocation happened, which may be a
+   caller's line, and one binding usually owns several. Where the
+   [live_words] book says how much a call retains, these say where. *)
+module Leak = struct
+  type t =
+    { site : string (* display form, e.g. "demo/demo.ml:42 (Demo.log_event)" *)
+    ; file : string option
+    ; line : int option
+    ; allocs : int
+    ; words : int
+    }
+end
+
+(* One band of the allocation-size histogram. Unlike every other figure on
+   a shelf this is a distribution rather than a scalar, which is why it is
+   not a metric (and so cannot be a book — a book is one number). *)
+module Size_bucket = struct
+  type t =
+    { bucket : string (* opaque label, e.g. "2-2w", "8193-16384w" *)
+    ; count : int
+    }
+end
+
+(* One row of the per-type breakdown: what the measured window's record
+   constructions were made of, resolved from the build's typedtree and
+   already summed per type by the export. Same window and same
+   header-free words as the size histogram, so rows decompose the
+   allocation books beside them. A distribution again, not a metric.
+   [words] is [None] when the export had no table row for the site — the
+   count is real, only its size and identity are missing, and
+   [type_name] then shows the bare site in angle brackets. *)
+module Type_row = struct
+  type t =
+    { type_name : string (* display form, e.g. "Demo.point" *)
+    ; allocs : int
+    ; words : int option
+    }
+end
+
 module Shelf = struct
   type t =
     { function_name : string
@@ -20,6 +60,11 @@ module Shelf = struct
     ; per_call : (string * float) list (* export order: nanos first *)
     ; summary : (string * float) list (* the metrics no regression fits *)
     ; samples : Sample.t list
+    ; leaks : Leak.t list (* biggest first *)
+    ; sizes : (string * Size_bucket.t list) list
+      (* heap name -> buckets, smallest first; heap names are data, like
+         metric names, so a third heap would need no change here *)
+    ; types : Type_row.t list (* fattest first, unresolved rows last *)
     }
 end
 
@@ -69,6 +114,54 @@ let parse_exn json_text =
            |> List.filter_map ~f:(fun (name, v) ->
              Option.map (number v) ~f:(fun v -> name, v)))
     ; samples = member "samples" j |> to_list |> List.map ~f:sample
+    ; leaks =
+        (* absent in traces written before per-shelf leaks existed *)
+        (match member "leaks" j with
+         | `Null -> []
+         | l ->
+           to_list l
+           |> List.map ~f:(fun e ->
+             let str name =
+               match member name e with
+               | `String s -> Some s
+               | _ -> None
+             in
+             { Leak.site = Option.value (str "site") ~default:"<unknown location>"
+             ; file = str "file"
+             ; line =
+                 (match member "line" e with
+                  | `Int i -> Some i
+                  | _ -> None)
+             ; allocs = member "allocs" e |> to_int
+             ; words = member "words" e |> to_int
+             }))
+    ; sizes =
+        (* absent in traces written before the histogram was exported *)
+        (match member "sizes" j with
+         | `Null -> []
+         | s ->
+           to_assoc s
+           |> List.map ~f:(fun (heap, buckets) ->
+             ( heap
+             , to_list buckets
+               |> List.map ~f:(fun b ->
+                 { Size_bucket.bucket = member "bucket" b |> to_string
+                 ; count = member "count" b |> to_int
+                 }) )))
+    ; types =
+        (* absent in traces written before per-type counts existed *)
+        (match member "types" j with
+         | `Null -> []
+         | l ->
+           to_list l
+           |> List.map ~f:(fun r ->
+             { Type_row.type_name = member "type" r |> to_string
+             ; allocs = member "allocs" r |> to_int
+             ; words =
+                 (match member "words" r with
+                  | `Int words -> Some words
+                  | _ -> None)
+             }))
     }
   in
   let wall j =

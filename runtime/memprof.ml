@@ -9,6 +9,14 @@ module Stat = struct
       val copy : t -> t
       val bump : t -> int -> unit
       val diff : t -> t -> t
+      val merge : t -> t -> t
+
+      (** Non-empty buckets as [(label, count)], smallest first. Labels are
+          opaque strings, so this stays implementation-agnostic: a
+          hashtable version would return exact sizes as labels and satisfy
+          the same signature. *)
+      val to_buckets : t -> (string * int) list
+
       val to_string : t -> string
     end
 
@@ -46,20 +54,30 @@ module Stat = struct
       ;;
 
 
+      (* Histograms of the same shape add bucket-wise: summing a batch's
+         worth of samples gives the distribution over all of them. *)
+      let merge (a : t) (b : t) : t = Array.map2 ( + ) a b
+
       let bucket_label (k : int) : string =
         if k = 0
         then "1w"
         else Printf.sprintf "%d-%dw" ((1 lsl (k - 1)) + 1) (1 lsl k)
       ;;
 
-      let to_string (t : t) : string =
-        let parts = ref [] in
+      (* Descending loop with a prepend, so the result comes out ascending
+         by bucket - the order a reader (and a chart) wants. *)
+      let to_buckets (t : t) : (string * int) list =
+        let acc = ref [] in
         for i = num_buckets - 1 downto 0 do
-          if t.(i) <> 0
-          then
-            parts := Printf.sprintf "%s:%d" (bucket_label i) t.(i) :: !parts
+          if t.(i) <> 0 then acc := (bucket_label i, t.(i)) :: !acc
         done;
-        String.concat ", " !parts
+        !acc
+      ;;
+
+      let to_string (t : t) : string =
+        to_buckets t
+        |> List.map (fun (label, count) -> Printf.sprintf "%s:%d" label count)
+        |> String.concat ", "
       ;;
     end
       
@@ -168,6 +186,19 @@ module Stat = struct
     ; "major_words", float_of_int t.major.words
     ; "minor_gcs", float_of_int t.gc.minor_collections
     ; "major_gcs", float_of_int t.gc.major_collections
+      (* Net, unlike every other row here: [live] counts births minus the
+         deaths the GC has actually reported, so a batch that frees what it
+         allocates contributes ~0 no matter how large its gross counts are.
+         That is what makes it worth fitting - the regression solves
+         [value = slope * runs], so this slope reads as words (and blocks)
+         left behind per call: a leak rate. Additive in the sense the fit
+         needs, since N calls each retaining W words leave ~N*W outstanding.
+         Expect noise: a block already unreachable still counts as live
+         until a collection observes it, so a nonzero slope is evidence of
+         retention rather than proof of a leak. It also says nothing about
+         which line is responsible - [Leak_report] answers that. *)
+    ; "live_words", float_of_int t.live.live_words
+    ; "live_allocs", float_of_int t.live.live_allocs
     ]
   let to_string (t : t) : string =
     Printf.sprintf
@@ -369,9 +400,22 @@ let current_stat () : Stat.t =
    own source files, since that's the line a reader actually wrote; only
    fall back to the innermost slot with any debug info (the old behavior) if
    none of them are ours - e.g. a call site that never leaves the stdlib. *)
-let call_site_to_string (site : Printexc.raw_backtrace_entry) : string =
+(* A call site's resolved source position, kept as components rather than
+   only as the formatted string [call_site_to_string] builds from them.
+   Consumers that need to match on file or line - the JSON export, and any
+   UI grouping leak entries by file the way it groups shelves into walls -
+   would otherwise have to parse that display string back apart. *)
+module Site_location = struct
+  type t =
+    { file : string
+    ; line : int
+    ; function_name : string
+    }
+end
+
+let call_site_location (site : Printexc.raw_backtrace_entry) : Site_location.t option =
   match Printexc.backtrace_slots_of_raw_entry site with
-  | None -> "<no debug info>"
+  | None -> None
   | Some slots ->
     let describe i =
       match Printexc.Slot.location slots.(i) with
@@ -382,7 +426,11 @@ let call_site_to_string (site : Printexc.raw_backtrace_entry) : string =
           | Some n -> n
           | None -> "?"
         in
-        Some (Printf.sprintf "%s:%d (%s)" loc.filename loc.line_number name)
+        Some
+          { Site_location.file = loc.filename
+          ; line = loc.line_number
+          ; function_name = name
+          }
     in
     let rec find_own i =
       if i >= Array.length slots
@@ -394,15 +442,26 @@ let call_site_to_string (site : Printexc.raw_backtrace_entry) : string =
     in
     let rec find_any i =
       if i >= Array.length slots
-      then "<unknown location>"
+      then None
       else (
         match describe i with
-        | Some s -> s
+        | Some l -> Some l
         | None -> find_any (i + 1))
     in
     (match find_own 0 with
-     | Some s -> s
+     | Some l -> Some l
      | None -> find_any 0)
+;;
+
+(* Note this collapses what used to be two distinct fallback strings
+   ("<no debug info>" when the entry had no slots at all, "<unknown
+   location>" when it had slots but none carried a location) into one:
+   both mean the same thing to a reader, and keeping them apart would mean
+   symbolicating twice just to tell which flavour of unresolved it was. *)
+let call_site_to_string (site : Printexc.raw_backtrace_entry) : string =
+  match call_site_location site with
+  | None -> "<unknown location>"
+  | Some l -> Printf.sprintf "%s:%d (%s)" l.file l.line l.function_name
 ;;
 
 (* Structured leak-report data, kept separate from how it's displayed: a
@@ -413,7 +472,11 @@ let call_site_to_string (site : Printexc.raw_backtrace_entry) : string =
 module Leak_report = struct
   module Entry = struct
     type t =
-      { call_site : string
+      { call_site : string (* formatted for display *)
+      ; location : Site_location.t option
+        (* the same position in parts, for consumers that group by file or
+           line; [None] when the site could not be symbolicated at all, the
+           case [call_site] renders as "<unknown location>" *)
       ; outstanding_allocs : int
       ; outstanding_words : int
       }
@@ -421,24 +484,84 @@ module Leak_report = struct
 
   type t = Entry.t list
 
+  (* Merged by symbolicated location, not by raw backtrace entry: several
+     distinct raw entries can resolve to the same source location (different
+     call paths reaching one line, or inlining collapsing frames), and
+     emitting them as separate rows splits one site's totals across
+     duplicate lines. That is not merely cosmetic: anything keying off the
+     displayed location - comparing two snapshots to see how a site grew,
+     say - would otherwise see one site twice per snapshot and read the
+     second row as a sudden shrink. *)
   let create () : t =
-    let entries =
-      Hashtbl.fold
-        (fun call_site (entry : Site_stats.t) acc ->
-          if entry.outstanding_words <> 0 || entry.outstanding_allocs <> 0
-          then
-            { Entry.call_site = call_site_to_string call_site
-            ; outstanding_allocs = entry.outstanding_allocs
-            ; outstanding_words = entry.outstanding_words
-            }
-            :: acc
-          else acc)
-        outstanding_by_site
-        []
-    in
+    let merged : (string, Entry.t) Hashtbl.t = Hashtbl.create 97 in
+    Hashtbl.iter
+      (fun call_site (entry : Site_stats.t) ->
+        if entry.outstanding_words <> 0 || entry.outstanding_allocs <> 0
+        then (
+          let location = call_site_to_string call_site in
+          match Hashtbl.find_opt merged location with
+          | None ->
+            Hashtbl.add
+              merged
+              location
+              { Entry.call_site = location
+              ; location = call_site_location call_site
+              ; outstanding_allocs = entry.outstanding_allocs
+              ; outstanding_words = entry.outstanding_words
+              }
+          | Some existing ->
+            Hashtbl.replace
+              merged
+              location
+              { existing with
+                Entry.outstanding_allocs =
+                  existing.outstanding_allocs + entry.outstanding_allocs
+              ; outstanding_words =
+                  existing.outstanding_words + entry.outstanding_words
+              }))
+      outstanding_by_site;
+    let entries = Hashtbl.fold (fun _ entry acc -> entry :: acc) merged [] in
     List.sort
       (fun (a : Entry.t) (b : Entry.t) -> Int.compare b.outstanding_words a.outstanding_words)
       entries
+  ;;
+
+  (* What a window of execution left behind, by call site: [current] minus
+     [baseline], keeping only sites that grew.
+
+     The table this reads is global and never reset, but every mutation to
+     it happens inside a start/stop bracket - [bump_site] runs only from the
+     tracker callbacks, and a tracker only exists between those calls - so
+     the running totals decompose exactly into per-window deltas. Bracketing
+     a snapshot around one [let%profile] call therefore attributes retention
+     to the binding that caused it, and summing every window's delta returns
+     the whole-program total.
+
+     Sites that shrank or held steady are dropped rather than reported
+     negative: the question here is what this window retained, and a
+     decrease means it collected blocks an earlier window had allocated,
+     which is not this window's doing. *)
+  let diff ~(baseline : t) ~(current : t) : t =
+    let before : (string, Entry.t) Hashtbl.t = Hashtbl.create 97 in
+    List.iter (fun (e : Entry.t) -> Hashtbl.replace before e.call_site e) baseline;
+    let grown =
+      List.filter_map
+        (fun (e : Entry.t) ->
+          let was_allocs, was_words =
+            match Hashtbl.find_opt before e.call_site with
+            | None -> 0, 0
+            | Some (b : Entry.t) -> b.outstanding_allocs, b.outstanding_words
+          in
+          let allocs = e.outstanding_allocs - was_allocs in
+          let words = e.outstanding_words - was_words in
+          if allocs > 0 || words > 0
+          then Some { e with Entry.outstanding_allocs = allocs; outstanding_words = words }
+          else None)
+        current
+    in
+    List.sort
+      (fun (a : Entry.t) (b : Entry.t) -> Int.compare b.outstanding_words a.outstanding_words)
+      grown
   ;;
 
   let to_string (t : t) : string =

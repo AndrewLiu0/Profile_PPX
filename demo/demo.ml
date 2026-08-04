@@ -36,6 +36,33 @@ let%profile alloc_then_collect n =
   last
 ;;
 
+(* Two record types with distinct shapes, so the per-type report has
+   something to separate: 2-word int pairs vs 3-word flat float triples
+   on the report's header-free basis (each block costs one header word
+   more at the machine level). [vec3]'s floats land in a [Record_float]
+   block — same size arithmetic, different representation, which the
+   type table knows. *)
+type point =
+  { x : int
+  ; y : int
+  }
+
+type vec3 =
+  { dx : float
+  ; dy : float
+  ; dz : float
+  }
+
+let%profile make_points n =
+  let points = Array.init n (fun i -> { x = i; y = i * 2 }) in
+  Array.fold_left (fun acc p -> acc + p.x + p.y) 0 points
+;;
+
+let%profile make_vecs n =
+  let vecs = Array.init n (fun i -> { dx = float_of_int i; dy = 1.0; dz = 2.0 }) in
+  Array.fold_left (fun acc v -> acc +. v.dx +. v.dy +. v.dz) 0.0 vecs
+;;
+
 let leaked_log = ref []
 
 let%profile log_event n =
@@ -53,11 +80,15 @@ let () =
     Printf.printf "fast_sum = %d\n" (fast_sum 2 3);
     Printf.printf "alloc_large = %d\n" (alloc_large 5000000);
     )
-  else
+  else (
+    (* parenthesized so the else-arm's scope matches its indentation:
+       without them, `if a then b else c; d` parses as `(if ...); d` *)
     Printf.printf "alloc_large = %d\n" (alloc_large 5000000);
+    Printf.printf "make_points = %d\n" (make_points 100_000);
+    Printf.printf "make_vecs = %.0f\n" (make_vecs 50_000);
     Printf.printf "alloc_then_collect = %d\n" (alloc_then_collect 5000000);
     Printf.printf "log_event 1 -> %d entries\n" (log_event 1);
     Printf.printf "log_event 2 -> %d entries\n" (log_event 2);
-    Printf.printf "log_event 3 -> %d entries\n" (log_event 3);
+    Printf.printf "log_event 3 -> %d entries\n" (log_event 3))
     (* print_string (Runtime.Memprof.Leak_report.to_string (Runtime.Memprof.Leak_report.create ())) *)
 ;;
