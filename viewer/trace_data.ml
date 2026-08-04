@@ -37,6 +37,22 @@ module Size_bucket = struct
     }
 end
 
+(* One row of the per-type breakdown: what the measured window's record
+   constructions were made of, resolved from the build's typedtree and
+   already summed per type by the export. Same window and same
+   header-free words as the size histogram, so rows decompose the
+   allocation books beside them. A distribution again, not a metric.
+   [words] is [None] when the export had no table row for the site — the
+   count is real, only its size and identity are missing, and
+   [type_name] then shows the bare site in angle brackets. *)
+module Type_row = struct
+  type t =
+    { type_name : string (* display form, e.g. "Demo.point" *)
+    ; allocs : int
+    ; words : int option
+    }
+end
+
 module Shelf = struct
   type t =
     { function_name : string
@@ -48,6 +64,7 @@ module Shelf = struct
     ; sizes : (string * Size_bucket.t list) list
       (* heap name -> buckets, smallest first; heap names are data, like
          metric names, so a third heap would need no change here *)
+    ; types : Type_row.t list (* fattest first, unresolved rows last *)
     }
 end
 
@@ -131,6 +148,20 @@ let parse_exn json_text =
                  { Size_bucket.bucket = member "bucket" b |> to_string
                  ; count = member "count" b |> to_int
                  }) )))
+    ; types =
+        (* absent in traces written before per-type counts existed *)
+        (match member "types" j with
+         | `Null -> []
+         | l ->
+           to_list l
+           |> List.map ~f:(fun r ->
+             { Type_row.type_name = member "type" r |> to_string
+             ; allocs = member "allocs" r |> to_int
+             ; words =
+                 (match member "words" r with
+                  | `Int words -> Some words
+                  | _ -> None)
+             }))
     }
   in
   let wall j =

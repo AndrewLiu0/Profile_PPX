@@ -301,6 +301,88 @@ let size_histogram ~(heap : string) (buckets : Trace_data.Size_bucket.t list) =
     ]
 ;;
 
+(* What the measured window's record constructions were made of, by
+   type - the answer no size- or backtrace-based view can give, since
+   both outlive the types they came from. Shown on the allocation books
+   (minor/major words and allocs), whose window and header-free word
+   basis it shares.
+
+   One caution, reflected in the caption: the counter is heap-blind and
+   window-wide - one table for the whole window, not one per heap - so
+   its rows compare against the minor and major books TOGETHER, and
+   even that total can come up short of the rows: the optimizer
+   stack-allocates records that never escape, which the source-level
+   count sees and no heap book ever will. Rows exceeding the open book
+   mean exactly that, not a counting bug.
+
+   The percentage is of the shelf's attributed words - a row the export
+   could not resolve (a bare site in angle brackets) has no size, prints
+   an em dash, and is excluded from the total it would distort. *)
+let types_table (types : Trace_data.Type_row.t list) =
+  let attributed =
+    List.sum
+      (module Int)
+      types
+      ~f:(fun (r : Trace_data.Type_row.t) -> Option.value r.words ~default:0)
+  in
+  let rows =
+    List.map types ~f:(fun (r : Trace_data.Type_row.t) ->
+      let words, share =
+        match r.words with
+        | None -> "—", "—"
+        | Some words ->
+          ( Hum.grouped_int (Float.of_int words) ^ " w"
+          , sprintf "%.1f%%" (100. *. Float.of_int words /. Float.of_int (Int.max 1 attributed)) )
+      in
+      Vdom.Node.tr
+        [ Vdom.Node.td [ Vdom.Node.text r.type_name ]
+        ; Vdom.Node.td
+            ~attrs:
+              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+            [ Vdom.Node.text (Hum.grouped_int (Float.of_int r.allocs)) ]
+        ; Vdom.Node.td
+            ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+            [ Vdom.Node.text words ]
+        ; Vdom.Node.td
+            ~attrs:
+              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+            [ Vdom.Node.text share ]
+        ])
+  in
+  let right_th label =
+    Vdom.Node.th
+      ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+      [ Vdom.Node.text label ]
+  in
+  Vdom.Node.div
+    [ Vdom.Node.div
+        ~attrs:
+          [ Vdom.Attr.create
+              "style"
+              "margin-top:14px;margin-bottom:6px;font-size:13px;color:var(--color-neutral-700)"
+          ]
+        [ Vdom.Node.text
+            "Record constructions by type (whole window, both heaps; stack \
+             allocation can put rows above the books)"
+        ]
+    ; Vdom.Node.create
+        "table"
+        ~attrs:[ Vdom.Attr.class_ "table" ]
+        [ Vdom.Node.create
+            "thead"
+            ~attrs:[]
+            [ Vdom.Node.tr
+                [ Vdom.Node.th [ Vdom.Node.text "Type" ]
+                ; right_th "Allocs"
+                ; right_th "Words"
+                ; right_th "Share"
+                ]
+            ]
+        ; Vdom.Node.create "tbody" ~attrs:[] rows
+        ]
+    ]
+;;
+
 (* The live_* books say how much a call retains; these say where it was
    retained. Shown only on those books, since that is the question the
    answer belongs to - on a nanos book the same list would be noise.
@@ -478,6 +560,15 @@ let view ~(wall : Trace_data.Wall.t) ~(shelf : Trace_data.Shelf.t) ~(id : Book_i
                        (match List.Assoc.find shelf.sizes heap ~equal:String.equal with
                         | None | Some [] -> Vdom.Node.none
                         | Some buckets -> size_histogram ~heap buckets))
+                  ; (* ...and what those allocations were made of, where
+                       the type table resolved any. Allocation books
+                       only - a minor_gcs book counts GC cycles, and a
+                       construction table under it would be noise. *)
+                    (match String.lsplit2 id.metric ~on:'_' with
+                     | Some (("minor" | "major"), ("words" | "allocs"))
+                       when not (List.is_empty shelf.types) ->
+                       types_table shelf.types
+                     | Some _ | None -> Vdom.Node.none)
                   ; Vdom.Node.div
                       ~attrs:[ Vdom.Attr.class_ "dialog-actions" ]
                       [ Vdom.Node.button

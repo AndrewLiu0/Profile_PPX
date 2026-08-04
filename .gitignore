@@ -4,3 +4,6 @@ _build/
 _site/
 babel_trace.json
 docs/
+type_table.json
+pipeline_trace_preview.json
+.claude/settings.json

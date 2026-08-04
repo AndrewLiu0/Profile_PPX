@@ -4,6 +4,7 @@ module Os_counters = Os_counters
 module Vma_snapshot = Vma_snapshot
 module Memprof = Memprof
 module Trace = Trace
+module Type_counts = Type_counts
 
 (* True while a [bench] measurement is running. Recursive calls (and calls to
    other profiled functions made during the measurement) must run plain*)
@@ -18,8 +19,16 @@ let bench ~file ~line ~function_name f =
   then f ()
   else (
     currently_benchmarking := true;
+    (* Record counting is confined to this span too - any plain helper
+       function this call reaches, %profile'd or not, has its record
+       literals counted for as long as this flag is up. See
+       [Type_counts]'s module doc for why the gate lives there rather
+       than in the ppx. *)
+    Type_counts.set_active true;
     Fun.protect
-      ~finally:(fun () -> currently_benchmarking := false)
+      ~finally:(fun () ->
+        currently_benchmarking := false;
+        Type_counts.set_active false)
       (fun () ->
         let os_before = Os_counters.snapshot () in
         let vma_before = Vma_snapshot.snapshot () in
@@ -31,6 +40,15 @@ let bench ~file ~line ~function_name f =
            itself allocating) snapshot cannot pollute what it measures. *)
         let leaks_before = Memprof.Leak_report.create () in
         let result = f () in
+        (* Record-construction counts bracket only the measured batches
+           below - NOT the direct run above - because that is the exact
+           window the memprof stats and [sizes] observe (trackers only
+           run inside [Benchmark.analysis]'s batches). Same window, same
+           header-free words: the per-type rows can then be read as a
+           decomposition of the books beside them. The leak bracket is
+           deliberately wider (direct run included): it answers for the
+           whole call, not for the measurement. *)
+        let types_before = Type_counts.create () in
         let measurement =
           Measurement.measure ~quota:!default_quota ~name:function_name (fun () ->
             ignore (Sys.opaque_identity (f ())))
@@ -46,7 +64,10 @@ let bench ~file ~line ~function_name f =
             ~baseline:leaks_before
             ~current:(Memprof.Leak_report.create ())
         in
-        Trace.record ~file ~line ~function_name ~leaks measurement;
+        let types =
+          Type_counts.diff ~baseline:types_before ~current:(Type_counts.create ())
+        in
+        Trace.record ~file ~line ~function_name ~leaks ~types measurement;
         Printf.eprintf
           "[profile] %s:%d %s\n\
           \  rss %+dKiB (peak %+dKiB, anon %+dKiB, file %+dKiB, shmem \
