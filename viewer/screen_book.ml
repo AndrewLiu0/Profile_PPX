@@ -706,10 +706,142 @@ let leak_table (leaks : Trace_data.Leak.t list) =
     ]
 ;;
 
+(* The plates volume's own spread: the shelf's distributions, promoted
+   out of the regression books' margins into a full opening of their
+   own. Left page, the size histograms — one per heap that saw blocks;
+   right page, what the window's record constructions were made of. No
+   regression lives here, so there is no chart, no fit and no
+   next/previous — one plates volume per shelf, and the only way on is
+   back out. *)
+let allocations_view
+  ~(wall : Trace_data.Wall.t)
+  ~(shelf : Trace_data.Shelf.t)
+  ~on_close
+  =
+  let histograms =
+    List.filter_map shelf.sizes ~f:(fun (heap, buckets) ->
+      match buckets with
+      | [] -> None
+      | buckets -> Some (size_histogram ~heap buckets))
+  in
+  let histograms =
+    match histograms with
+    | [] ->
+      [ Vdom.Node.div
+          ~attrs:
+            [ Vdom.Attr.create
+                "style"
+                "margin-top:14px;font-size:13px;color:var(--color-neutral-700)"
+            ]
+          [ Vdom.Node.text "no sampled blocks in the measured window" ]
+      ]
+    | histograms -> histograms
+  in
+  let card =
+    Vdom.Node.div
+      ~attrs:[ Vdom.Attr.class_ "card" ]
+      [ Vdom.Node.div
+          ~attrs:[ Vdom.Attr.class_ "card-kicker" ]
+          [ Vdom.Node.text "Current selection" ]
+      ; Vdom.Node.div
+          ~attrs:
+            [ Vdom.Attr.class_ "card-title"
+            ; Vdom.Attr.create "style" "font-size:24px"
+            ]
+          [ Vdom.Node.text shelf.function_name ]
+      ; Vdom.Node.div
+          ~attrs:
+            [ Vdom.Attr.class_ "card-body"
+            ; Vdom.Attr.create "style" "font-size:15px;line-height:1.6"
+            ]
+          [ Vdom.Node.div
+              [ Vdom.Node.text (sprintf "%s:%d" wall.file shelf.line) ]
+          ; Vdom.Node.div
+              [ Vdom.Node.text "volume "
+              ; Vdom.Node.create
+                  "em"
+                  ~attrs:[]
+                  [ Vdom.Node.text "allocations" ]
+              ]
+          ]
+      ; Vdom.Node.div
+          ~attrs:[ Vdom.Attr.class_ "card-meta" ]
+          [ Vdom.Node.text
+              "distributions, not slopes — this volume has no thickness"
+          ]
+      ]
+  in
+  Vdom.Node.div
+    ~attrs:
+      [ Vdom.Attr.class_ "dialog-backdrop"
+      ; Vdom.Attr.on_click (fun _ -> on_close)
+      ]
+    [ Vdom.Node.div
+        ~attrs:
+          [ Vdom.Attr.class_ "dialog elev-lg babel-dialog"
+          ; Vdom.Attr.on_click (fun _ -> Vdom.Effect.Stop_propagation)
+          ]
+        [ Vdom.Node.div
+            ~attrs:[ Vdom.Attr.class_ "babel-dialog-grid" ]
+            [ Vdom.Node.div
+                ~attrs:[ Vdom.Attr.class_ "babel-dialog-left" ]
+                ([ Vdom.Node.div
+                     ~attrs:
+                       [ Vdom.Attr.create
+                           "style"
+                           "display:flex;align-items:baseline;gap:16px;margin-bottom:2px"
+                       ]
+                     [ Vdom.Node.div
+                         ~attrs:
+                           [ Vdom.Attr.class_ "dialog-title"
+                           ; Vdom.Attr.create "style" "font-size:30px"
+                           ]
+                         [ Vdom.Node.text
+                             (shelf.function_name ^ " · allocations")
+                         ]
+                     ; Vdom.Node.span
+                         ~attrs:[ Vdom.Attr.class_ "tag tag-accent" ]
+                         [ Vdom.Node.text "plates open" ]
+                     ]
+                 ; Vdom.Node.div
+                     ~attrs:
+                       [ Vdom.Attr.create
+                           "style"
+                           "font-size:15px;color:var(--color-neutral-700);margin-bottom:14px"
+                       ]
+                     [ Vdom.Node.text
+                         "The shelf's distributions — how many blocks of \
+                          each size the measured window allocated, per \
+                          heap. The scalar books next door keep the \
+                          slopes; this volume keeps the shapes."
+                     ]
+                 ]
+                 @ histograms)
+            ; Vdom.Node.div
+                ~attrs:[ Vdom.Attr.class_ "babel-dialog-right" ]
+                [ card
+                ; (if List.is_empty shelf.types
+                   then Vdom.Node.none
+                   else types_table shelf.types)
+                ; Vdom.Node.div
+                    ~attrs:[ Vdom.Attr.class_ "dialog-actions" ]
+                    [ Vdom.Node.button
+                        ~attrs:
+                          [ Vdom.Attr.class_ "btn btn-ghost"
+                          ; Vdom.Attr.on_click (fun _ -> on_close)
+                          ]
+                        [ Vdom.Node.text "Close" ]
+                    ]
+                ]
+            ]
+        ]
+    ]
+;;
+
 (* The modal. [wall] provides context (the thickness scale); [shelf] is
    the open book's own shelf, passed in rather than looked up by name so
    duplicate function names can't resolve to the wrong one. *)
-let view
+let regression_view
   ~(wall : Trace_data.Wall.t)
   ~(shelf : Trace_data.Shelf.t)
   ~(id : Book_id.t)
@@ -1045,22 +1177,9 @@ let view
                       && not (List.is_empty shelf.leaks)
                    then leak_table shelf.leaks
                    else Vdom.Node.none)
-                ; (* a minor_*/major_* book shows its own heap's shape *)
-                  (match String.lsplit2 id.metric ~on:'_' with
-                   | None -> Vdom.Node.none
-                   | Some (heap, _) ->
-                     (match List.Assoc.find shelf.sizes heap ~equal:String.equal with
-                      | None | Some [] -> Vdom.Node.none
-                      | Some buckets -> size_histogram ~heap buckets))
-                ; (* ...and what those allocations were made of, where
-                     the type table resolved any. Allocation books
-                     only - a minor_gcs book counts GC cycles, and a
-                     construction table under it would be noise. *)
-                  (match String.lsplit2 id.metric ~on:'_' with
-                   | Some (("minor" | "major"), ("words" | "allocs"))
-                     when not (List.is_empty shelf.types) ->
-                     types_table shelf.types
-                   | Some _ | None -> Vdom.Node.none)
+                  (* the distributions - size histograms and the
+                     per-type breakdown - live in the shelf's plates
+                     volume now, not in every allocation book's margin *)
                 ; Vdom.Node.div
                     ~attrs:[ Vdom.Attr.class_ "dialog-actions" ]
                     [ Vdom.Node.button
@@ -1086,4 +1205,12 @@ let view
             ]
         ]
     ]
+;;
+
+(* One door, two rooms: the sentinel plates volume opens its spread,
+   every real metric opens its regression. *)
+let view ~wall ~shelf ~(id : Book_id.t) ~on_close ~on_prev ~on_next =
+  if String.equal id.metric Trace_data.allocations_metric
+  then allocations_view ~wall ~shelf ~on_close
+  else regression_view ~wall ~shelf ~id ~on_close ~on_prev ~on_next
 ;;

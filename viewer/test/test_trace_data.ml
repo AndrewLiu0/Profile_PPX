@@ -35,7 +35,10 @@ let%expect_test "a shelf without baseline parses to None (traces from \
           (models ())
           (summary ((peak_heap_words 2611200)))
           (samples (((runs 3) (metrics ((nanos 6198))))))
-          (baseline ()))))))))
+          (baseline ())
+          (leaks    ())
+          (sizes    ())
+          (types    ()))))))))
     |}]
 ;;
 
@@ -65,7 +68,10 @@ let%expect_test "a merged shelf carries its previous per_call and samples" =
           (baseline ((
             (per_call ((nanos 1960)))
             (samples (((runs 3) (metrics ((nanos 6198))))))
-            (models ())))))))))))
+            (models ()))))
+          (leaks ())
+          (sizes ())
+          (types ()))))))))
     |}]
 ;;
 
@@ -136,6 +142,9 @@ let%expect_test "a hand-merged baseline may omit samples or per_call; both \
           (baseline ((
             (per_call ((nanos 1960)))
             (samples ())
-            (models  ())))))))))))
+            (models  ()))))
+          (leaks ())
+          (sizes ())
+          (types ()))))))))
     |}]
 ;;

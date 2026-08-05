@@ -271,9 +271,78 @@ let shelf_view
           }
       ])
   in
-  (* Text stops short of the almanac when one is shelved. *)
+  (* The plates volume: the shelf's distributions — block sizes per heap
+     and the record-type breakdown. Unlike the almanac it takes a click:
+     a distribution has a whole spread to open, not one number to hover.
+     Pinned left of the almanac so the two special volumes bookend the
+     metric row. *)
+  let allocations_id =
+    { Book_id.function_name = shelf.function_name
+    ; line = shelf.line
+    ; metric = Trace_data.allocations_metric
+    }
+  in
+  let allocations_w = 26. in
+  let allocations_x =
+    (if List.is_empty shelf.summary then 844. else summary_x -. 10.)
+    -. allocations_w
+  in
+  let allocations_book =
+    if not (Trace_data.has_allocations shelf)
+    then []
+    else (
+      let h = 84. in
+      let tone =
+        match selected with
+        | Some sel when Book_id.equal sel allocations_id ->
+          Art_books.Tone.Selected
+        | Some _ | None -> Art_books.Tone.Normal
+      in
+      [ Art_books.render
+          ~attrs:
+            [ Vdom.Attr.on_mouseenter (fun _ ->
+                set_hover
+                  (Some
+                     ( allocations_id
+                     , anchor
+                         ~x:allocations_x
+                         ~w:allocations_w
+                         ~top_y:(board_y -. h) )))
+            ; Vdom.Attr.on_mouseleave (fun _ -> set_hover None)
+            ; Vdom.Attr.on_click (fun _ ->
+                Vdom.Effect.Many
+                  [ Vdom.Effect.Stop_propagation
+                  ; on_open_book allocations_id
+                  ])
+            ]
+          { x = allocations_x
+          ; base_y = board_y
+          ; w = allocations_w
+          ; h
+          ; top_dx = 12.
+          ; top_dy = 8.
+          ; tone
+          ; label =
+              Art_books.spine_label
+                ~text:"allocations"
+                ~w:allocations_w
+                ~h
+                ~y_inset:12.
+                ~max_size:15.
+          ; label_y_inset = 12.
+          ; hatch = None
+          ; hatch_inset = 4.
+          ; bands = true
+          }
+      ])
+  in
+  (* Text stops short of whichever special volume stands leftmost. *)
   let text_right =
-    if List.is_empty shelf.summary then 850. else summary_x -. 16.
+    if Trace_data.has_allocations shelf
+    then allocations_x -. 16.
+    else if List.is_empty shelf.summary
+    then 850.
+    else summary_x -. 16.
   in
   let hot_here =
     Option.bind hot ~f:(fun hot_id ->
@@ -329,7 +398,7 @@ let shelf_view
         ()
     ; Svg.g
         ~attrs:[ Svg.stroke Svg.ink; Svg.stroke_width 1.2 ]
-        (books @ summary_book @ board ~y:board_y)
+        (books @ allocations_book @ summary_book @ board ~y:board_y)
     ; Svg.g
         ~attrs:[ Svg.stroke Svg.none ]
         [ Svg.text
@@ -426,6 +495,29 @@ let tooltip ~(wall : Trace_data.Wall.t) hover =
             "%s · %s"
             id.function_name
             (String.concat ~sep:" · " entries))
+      else if String.equal id.metric Trace_data.allocations_metric
+      then (
+        (* the plates volume's tip counts what the spread holds *)
+        match shelf with
+        | None -> sprintf "%s · allocations" id.function_name
+        | Some shelf ->
+          let blocks =
+            List.sum
+              (module Int)
+              shelf.Trace_data.Shelf.sizes
+              ~f:(fun (_, buckets) ->
+                List.sum
+                  (module Int)
+                  buckets
+                  ~f:(fun b -> b.Trace_data.Size_bucket.count))
+          in
+          let types = List.length shelf.Trace_data.Shelf.types in
+          sprintf
+            "%s · %s blocks by size · %d record %s — click for the spread"
+            id.function_name
+            (Hum.grouped_int (Float.of_int blocks))
+            types
+            (if types = 1 then "type" else "types"))
       else (
         match value with
         | Some v ->
@@ -626,11 +718,12 @@ let view
             [ Vdom.Node.text
                 "Shelf = function · book = one metric · thickness = log of \
                  the fitted per-call slope · every shelf shelves fattest to \
-                 thinnest · a zero metric prints no book · the banded book \
-                 at the right end is the almanac: the stats no regression \
-                 fits · hover for the number · click a book to open its \
-                 regression, the shelf's blank paper to look through its \
-                 lens"
+                 thinnest · a zero metric prints no book · the banded pair \
+                 at the right end are the plates volume (the size and \
+                 record-type distributions; click for the spread) and the \
+                 almanac (the stats no regression fits; hover) · click a \
+                 book to open its regression, the shelf's blank paper to \
+                 look through its lens"
             ]
         ]
     ; aside ~trace ~wall ~hot ~on_pick_wall

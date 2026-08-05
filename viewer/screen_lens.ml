@@ -77,17 +77,31 @@ let shelf_svg
     List.fold placed ~init:margin ~f:(fun acc (_, x, w) ->
       Float.max acc (x +. w))
   in
-  (* The almanac stands apart at the right end — a wider gap and a plain
-     unhatched spine. It shelves the summary metrics, which have no
-     regression to open, so it takes no click. *)
+  (* The special volumes stand apart at the right end — a wider gap and
+     plain unhatched spines. First the plates volume (the shelf's
+     distributions; it opens its own spread on click), then the almanac
+     (the summary metrics; hover-only, nothing to open). *)
   let summary_w = 88. in
+  let allocations_w = 88. in
+  let allocations_x =
+    if Trace_data.has_allocations shelf
+    then Some (if List.is_empty placed then margin else books_end +. 20.)
+    else None
+  in
   let summary_x =
     if List.is_empty shelf.summary
     then None
-    else Some (if List.is_empty placed then margin else books_end +. 20.)
+    else (
+      match allocations_x with
+      | Some ax -> Some (ax +. allocations_w +. 20.)
+      | None ->
+        Some (if List.is_empty placed then margin else books_end +. 20.))
   in
   let content_right =
-    match summary_x with Some sx -> sx +. summary_w | None -> books_end
+    match summary_x, allocations_x with
+    | Some sx, _ -> sx +. summary_w
+    | None, Some ax -> ax +. allocations_w
+    | None, None -> books_end
   in
   let vb_w = content_right +. margin in
   let book_nodes =
@@ -130,6 +144,59 @@ let shelf_svg
         ; hatch_inset = 8.
         ; bands = true
         })
+  in
+  let allocations_node =
+    match allocations_x with
+    | None -> []
+    | Some ax ->
+      let id =
+        { Book_id.function_name = shelf.function_name
+        ; line = shelf.line
+        ; metric = Trace_data.allocations_metric
+        }
+      in
+      let seed = String.hash shelf.function_name + 1 in
+      let h = 292. +. (Svg.rand ~seed ~i:7 ~j:3 *. 14.) in
+      let anchor_pct =
+        ( Float.clamp_exn
+            ((ax +. (allocations_w /. 2.) +. 8.) /. vb_w *. 100.)
+            ~min:5.
+            ~max:95.
+        , (base_y -. h -. 18.) /. vb_h *. 100. )
+      in
+      let tone =
+        match selected with
+        | Some sel when Book_id.equal sel id -> Art_books.Tone.Selected
+        | Some _ | None -> Art_books.Tone.Normal
+      in
+      [ Art_books.render
+          ~attrs:
+            [ Svg.attr "cursor" "pointer"
+            ; Vdom.Attr.on_click (fun _ -> on_open_book id)
+            ; Vdom.Attr.on_mouseenter (fun _ ->
+                set_hover (Some (id, anchor_pct)))
+            ; Vdom.Attr.on_mouseleave (fun _ -> set_hover None)
+            ]
+          { x = ax
+          ; base_y
+          ; w = allocations_w
+          ; h
+          ; top_dx = 12.
+          ; top_dy = 10.
+          ; tone
+          ; label =
+              Art_books.spine_label
+                ~text:"allocations"
+                ~w:allocations_w
+                ~h
+                ~y_inset:16.
+                ~max_size:20.
+          ; label_y_inset = 16.
+          ; hatch = None
+          ; hatch_inset = 8.
+          ; bands = true
+          }
+      ]
   in
   let summary_node =
     match summary_x with
@@ -311,7 +378,7 @@ let shelf_svg
         :: frame)
        @ [ Svg.g
              ~attrs:[ Svg.stroke Svg.ink; Svg.stroke_width 1.2 ]
-             (book_nodes @ summary_node @ board)
+             (book_nodes @ allocations_node @ summary_node @ board)
          ]
        @ figures)
   in

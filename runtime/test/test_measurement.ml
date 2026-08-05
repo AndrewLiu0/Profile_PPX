@@ -236,6 +236,14 @@ let%expect_test "models_to_yojson: every metric gets its model; an exact \
       "major_gcs": {
         "predictors": [ "one", "runs" ],
         "coefficients": [ 0.0, -0.0 ]
+      },
+      "live_words": {
+        "predictors": [ "one", "runs" ],
+        "coefficients": [ 0.0, -0.0 ]
+      },
+      "live_allocs": {
+        "predictors": [ "one", "runs" ],
+        "coefficients": [ 0.0, -0.0 ]
       }
     }
     |}]

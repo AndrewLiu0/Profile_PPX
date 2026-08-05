@@ -369,6 +369,23 @@ let books_of_wall (wall : Wall.t) =
   List.concat_map wall.shelves ~f:books_of_shelf
 ;;
 
+(* Beside its metric books a shelf may shelve special volumes, addressed
+   by sentinel metric names rather than [per_call] entries: the almanac
+   (["summary"]) and the plates volume below — the shelf's
+   distributions, which are not scalars and so can never be books with
+   a thickness of their own. A real metric spelled like a sentinel
+   would collide; the profiler's are all *_words/*_allocs/*_gcs/nanos,
+   so none does. *)
+let allocations_metric = "allocations"
+
+(* Whether the shelf has a plates volume to open: any sampled size
+   bucket in any heap, or any per-type row. *)
+let has_allocations (shelf : Shelf.t) =
+  (not (List.is_empty shelf.types))
+  || List.exists shelf.sizes ~f:(fun (_, buckets) ->
+    not (List.is_empty buckets))
+;;
+
 (* All of a wall's books ranked fattest to thinnest; the head is the hot
    book. Ties break toward shelf order. *)
 let sorted_books (wall : Wall.t) =
