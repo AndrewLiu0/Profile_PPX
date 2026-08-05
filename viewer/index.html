@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Babel Visualizer</title>
+<title>Babel Bench</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -12,11 +12,23 @@
   <!-- shown instantly while the script downloads and parses; Bonsai
        replaces this on its first render -->
   <div class="sheet">
-    <div class="screen-kicker">Babel Visualizer</div>
+    <div class="screen-kicker">Babel Bench</div>
     <h1>Lighting the library…</h1>
     <p class="empty-note">Loading the viewer.</p>
   </div>
 </div>
+<script>
+  // A trace dropped before the bundle finishes parsing must not navigate
+  // the tab away to the raw JSON; the app installs its own handlers once
+  // it starts. Only file drags are guarded — text drags keep their
+  // defaults.
+  function filesDragged(e) {
+    return e.dataTransfer
+      && Array.prototype.includes.call(e.dataTransfer.types, 'Files');
+  }
+  addEventListener('dragover', function (e) { if (filesDragged(e)) e.preventDefault(); });
+  addEventListener('drop', function (e) { if (filesDragged(e)) e.preventDefault(); });
+</script>
 <script src="main.bc.js"></script>
 </body>
 </html>

@@ -3,10 +3,10 @@ open Virtual_dom
 module Book_id = Trace_data.Book_id
 
 (* The Shelf Lens: click a shelf on the case and the view zooms into that
-   function's books alone. The shelf box is drawn only as wide as its
-   books, so a three-book function gets a small intimate shelf and a
-   seven-metric one fills the panel; every spine is big enough to read.
-   Clicking a book opens its regression (Screen_book). *)
+   function's books alone. The shelf box is drawn only as wide as its books,
+   so a three-book function gets a small intimate shelf and a seven-metric
+   one fills the panel; every spine is big enough to read. Clicking a book
+   opens its regression (Screen_book). *)
 
 let base_y = 360.
 let vb_h = 478.
@@ -14,8 +14,8 @@ let gap = 4.
 let margin = 46.
 let max_panel_w = 1080.
 
-(* Books scale up to fill the panel, within taste: never smaller than the
-   old wall-index scale, never so large that one book becomes a poster. *)
+(* Books scale up to fill the panel, within taste: never smaller than the old
+   wall-index scale, never so large that one book becomes a poster. *)
 let scale_for total_thickness n_books =
   if Float.( <= ) total_thickness 0.
   then 2.9
@@ -42,11 +42,18 @@ let empty_shelf_note =
       ; Vdom.Attr.create "style" "text-align:center;padding:40px 0"
       ]
     [ Vdom.Node.text
-        "No books on this shelf — every metric fitted to zero for this function."
+        "No books on this shelf — every metric fitted to zero for this \
+         function."
     ]
 ;;
 
-let shelf_svg ~(shelf : Trace_data.Shelf.t) ~selected ~hot ~set_hover ~on_open_book =
+let shelf_svg
+  ~(shelf : Trace_data.Shelf.t)
+  ~selected
+  ~hot
+  ~set_hover
+  ~on_open_book
+  =
   let books =
     Trace_data.books_of_shelf shelf
     |> List.stable_sort ~compare:(fun a b ->
@@ -59,12 +66,16 @@ let shelf_svg ~(shelf : Trace_data.Shelf.t) ~selected ~hot ~set_hover ~on_open_b
     scale_for (List.sum (module Float) widths ~f:Fn.id) (List.length books)
   in
   let placed =
-    List.folding_map books ~init:margin ~f:(fun x (book : Trace_data.Book.t) ->
-      let w = Trace_data.thickness book.value *. scale in
-      x +. w +. gap, (book, x, w))
+    List.folding_map
+      books
+      ~init:margin
+      ~f:(fun x (book : Trace_data.Book.t) ->
+        let w = Trace_data.thickness book.value *. scale in
+        x +. w +. gap, (book, x, w))
   in
   let books_end =
-    List.fold placed ~init:margin ~f:(fun acc (_, x, w) -> Float.max acc (x +. w))
+    List.fold placed ~init:margin ~f:(fun acc (_, x, w) ->
+      Float.max acc (x +. w))
   in
   (* The almanac stands apart at the right end — a wider gap and a plain
      unhatched spine. It shelves the summary metrics, which have no
@@ -76,24 +87,28 @@ let shelf_svg ~(shelf : Trace_data.Shelf.t) ~selected ~hot ~set_hover ~on_open_b
     else Some (if List.is_empty placed then margin else books_end +. 20.)
   in
   let content_right =
-    match summary_x with
-    | Some sx -> sx +. summary_w
-    | None -> books_end
+    match summary_x with Some sx -> sx +. summary_w | None -> books_end
   in
   let vb_w = content_right +. margin in
   let book_nodes =
     List.map placed ~f:(fun ((book : Trace_data.Book.t), x, w) ->
-      let seed = String.hash book.id.function_name + String.hash book.id.metric in
+      let seed =
+        String.hash book.id.function_name + String.hash book.id.metric
+      in
       let h = 288. +. (Svg.rand ~seed ~i:3 ~j:7 *. 18.) in
       let anchor_pct =
-        ( Float.clamp_exn ((x +. (w /. 2.) +. 8.) /. vb_w *. 100.) ~min:5. ~max:95.
+        ( Float.clamp_exn
+            ((x +. (w /. 2.) +. 8.) /. vb_w *. 100.)
+            ~min:5.
+            ~max:95.
         , (base_y -. h -. 18.) /. vb_h *. 100. )
       in
       Art_books.render
         ~attrs:
           [ Svg.attr "cursor" "pointer"
           ; Vdom.Attr.on_click (fun _ -> on_open_book book.id)
-          ; Vdom.Attr.on_mouseenter (fun _ -> set_hover (Some (book.id, anchor_pct)))
+          ; Vdom.Attr.on_mouseenter (fun _ ->
+              set_hover (Some (book.id, anchor_pct)))
           ; Vdom.Attr.on_mouseleave (fun _ -> set_hover None)
           ]
         { x
@@ -135,6 +150,7 @@ let shelf_svg ~(shelf : Trace_data.Shelf.t) ~selected ~hot ~set_hover ~on_open_b
                 set_hover
                   (Some
                      ( { Book_id.function_name = shelf.function_name
+                       ; line = shelf.line
                        ; metric = "summary"
                        }
                      , anchor_pct )))
@@ -162,22 +178,23 @@ let shelf_svg ~(shelf : Trace_data.Shelf.t) ~selected ~hot ~set_hover ~on_open_b
       ]
   in
   (* Per-book figures under the board: the exact value over its log — the
-     numbers behind each spine, mock screen 02's reading. The almanac's
-     stats join the same rows as value over name (a max has no slope, so
-     no log). Thin neighbours would print on top of each other, so figures
-     drop to a second row when the first is occupied (and yield to the
-     tooltip when both are). *)
+     numbers behind each spine, mock screen 02's reading. The almanac's stats
+     join the same rows as value over name (a max has no slope, so no log).
+     Thin neighbours would print on top of each other, so figures drop to a
+     second row when the first is occupied (and yield to the tooltip when
+     both are). *)
   let figure_specs =
     List.map placed ~f:(fun ((book : Trace_data.Book.t), x, w) ->
       ( x +. (w /. 2.)
       , Hum.metric_value ~metric:book.id.metric book.value
-      , sprintf "log %.2f" (Float.log10 book.value)
+      , sprintf "log₅ %.2f" (Trace_data.log5 book.value)
       , Option.value_map hot ~default:false ~f:(Book_id.equal book.id) ))
-    @ (match summary_x with
-       | None -> []
-       | Some sx ->
-         List.map shelf.summary ~f:(fun (name, v) ->
-           sx +. (summary_w /. 2.), Hum.metric_value ~metric:name v, name, false))
+    @
+    match summary_x with
+    | None -> []
+    | Some sx ->
+      List.map shelf.summary ~f:(fun (name, v) ->
+        sx +. (summary_w /. 2.), Hum.metric_value ~metric:name v, name, false)
   in
   let figures =
     let row_ends = Array.create ~len:2 Float.neg_infinity in
@@ -203,14 +220,19 @@ let shelf_svg ~(shelf : Trace_data.Shelf.t) ~selected ~hot ~set_hover ~on_open_b
         let y0 = base_y +. 46. +. (Float.of_int row *. 42.) in
         [ Svg.text
             ~attrs:
-              [ Svg.x cx; Svg.y y0; Svg.font_size 17.
+              [ Svg.x cx
+              ; Svg.y y0
+              ; Svg.font_size 17.
               ; Svg.attr "text-anchor" "middle"
-              ; Svg.fill (if is_hot then "var(--color-accent-2-700)" else Svg.ink)
+              ; Svg.fill
+                  (if is_hot then "var(--color-accent-2-700)" else Svg.ink)
               ]
             value
         ; Svg.text
             ~attrs:
-              [ Svg.x cx; Svg.y (y0 +. 20.); Svg.font_size 13.
+              [ Svg.x cx
+              ; Svg.y (y0 +. 20.)
+              ; Svg.font_size 13.
               ; Svg.attr "text-anchor" "middle"
               ; Svg.fill "var(--color-neutral-700)"
               ]
@@ -220,14 +242,24 @@ let shelf_svg ~(shelf : Trace_data.Shelf.t) ~selected ~hot ~set_hover ~on_open_b
   let frame =
     [ Svg.rect
         ~attrs:
-          [ Svg.x 14.; Svg.y 14.; Svg.width (vb_w -. 28.); Svg.height (base_y -. 0.)
-          ; Svg.fill Svg.none; Svg.stroke Svg.ink; Svg.stroke_width 4.
+          [ Svg.x 14.
+          ; Svg.y 14.
+          ; Svg.width (vb_w -. 28.)
+          ; Svg.height (base_y -. 0.)
+          ; Svg.fill Svg.none
+          ; Svg.stroke Svg.ink
+          ; Svg.stroke_width 4.
           ]
         ()
     ; Svg.rect
         ~attrs:
-          [ Svg.x 22.; Svg.y 22.; Svg.width (vb_w -. 44.); Svg.height (base_y -. 16.)
-          ; Svg.fill Svg.none; Svg.stroke Svg.ink; Svg.stroke_width 1.
+          [ Svg.x 22.
+          ; Svg.y 22.
+          ; Svg.width (vb_w -. 44.)
+          ; Svg.height (base_y -. 16.)
+          ; Svg.fill Svg.none
+          ; Svg.stroke Svg.ink
+          ; Svg.stroke_width 1.
           ]
         ()
     ]
@@ -235,10 +267,17 @@ let shelf_svg ~(shelf : Trace_data.Shelf.t) ~selected ~hot ~set_hover ~on_open_b
   let board =
     [ Svg.polygon
         ~attrs:[ Svg.fill "var(--color-neutral-200)" ]
-        [ 22., base_y; vb_w -. 22., base_y; vb_w -. 12., base_y -. 9.; 32., base_y -. 9. ]
+        [ 22., base_y
+        ; vb_w -. 22., base_y
+        ; vb_w -. 12., base_y -. 9.
+        ; 32., base_y -. 9.
+        ]
     ; Svg.rect
         ~attrs:
-          [ Svg.x 22.; Svg.y base_y; Svg.width (vb_w -. 44.); Svg.height 12.
+          [ Svg.x 22.
+          ; Svg.y base_y
+          ; Svg.width (vb_w -. 44.)
+          ; Svg.height 12.
           ; Svg.fill "var(--color-neutral-300)"
           ]
         ()
@@ -249,18 +288,26 @@ let shelf_svg ~(shelf : Trace_data.Shelf.t) ~selected ~hot ~set_hover ~on_open_b
       "svg"
       ~attrs:
         [ Svg.viewbox ~min_x:0. ~min_y:0. ~w:vb_w ~h:vb_h
-        ; Svg.attr "width" (sprintf "%d" (Float.to_int (Float.min vb_w max_panel_w)))
+        ; Svg.attr
+            "width"
+            (sprintf "%d" (Float.to_int (Float.min vb_w max_panel_w)))
         ; Svg.attr "style" "display:block;max-width:100%"
         ; Svg.attr "role" "img"
         ; Svg.attr
             "aria-label"
-            (sprintf "The %s shelf up close: one labelled book per metric"
+            (sprintf
+               "The %s shelf up close: one labelled book per metric"
                shelf.function_name)
         ]
       ((Svg.node
           "defs"
           ~attrs:[]
-          [ Svg.page_pattern ~id:"pglens" ~cell:5. ~stroke_w:0.7 ~opacity:0.16 ]
+          [ Svg.page_pattern
+              ~id:"pglens"
+              ~cell:5.
+              ~stroke_w:0.7
+              ~opacity:0.16
+          ]
         :: frame)
        @ [ Svg.g
              ~attrs:[ Svg.stroke Svg.ink; Svg.stroke_width 1.2 ]
@@ -287,70 +334,80 @@ let view
   ~on_close
   ~dimmed
   =
-    let n_books = List.length (Trace_data.books_of_shelf shelf) in
-    Vdom.Node.div
-      ~attrs:
-        [ Vdom.Attr.class_ "lens-backdrop"
-        ; Vdom.Attr.on_click (fun _ -> on_close)
-        ]
-      [ Vdom.Node.div
-          ~attrs:
-            [ Vdom.Attr.class_ (if dimmed then "lens-panel dimmed" else "lens-panel")
-            ; Vdom.Attr.create
-                "style"
-                (sprintf "transform-origin: 50%% %.0f%%" row_pct)
-            ; Vdom.Attr.on_click (fun _ -> Vdom.Effect.Stop_propagation)
-            ]
-          [ Vdom.Node.div
-              ~attrs:[ Vdom.Attr.class_ "lens-header" ]
-              [ Vdom.Node.div
-                  ~attrs:[ Vdom.Attr.class_ "lens-title" ]
-                  [ Vdom.Node.text shelf.function_name ]
-              ; Vdom.Node.span
-                  ~attrs:[ Vdom.Attr.class_ "tag tag-accent" ]
-                  [ Vdom.Node.text "shelf open" ]
-              ; Vdom.Node.div
-                  ~attrs:[ Vdom.Attr.class_ "lens-meta" ]
-                  [ Vdom.Node.text
-                      (sprintf
-                         "%s:%d · %d samples · %d %s"
-                         wall.file
-                         shelf.line
-                         (List.length shelf.samples)
-                         n_books
-                         (if n_books = 1 then "book" else "books"))
-                  ]
-              ; Vdom.Node.button
-                  ~attrs:
-                    [ Vdom.Attr.class_ "btn btn-ghost lens-close"
-                    ; Vdom.Attr.on_click (fun _ -> on_close)
-                    ]
-                  [ Vdom.Node.text "Back to the case" ]
-              ]
-          ; Vdom.Node.div
-              ~attrs:[ Vdom.Attr.class_ "lens-caption" ]
-              [ Vdom.Node.text
-                  ("Every metric this function printed, fattest to thinnest — the \
-                    figures under the board are each book's per-call value over its \
-                    log. Click a fitted book to open its regression."
-                   ^
-                   if List.is_empty shelf.summary
-                   then ""
-                   else
-                     " The almanac at the right shelves the summary stats — no \
-                      regression, so no opening it.")
-              ]
-          ; (if n_books = 0 && List.is_empty shelf.summary
-             then empty_shelf_note
-             else
-               Vdom.Node.div
-                 ~attrs:[ Vdom.Attr.class_ "lens-shelf" ]
-                 [ Vdom.Node.div
-                     ~attrs:[ Vdom.Attr.class_ "lens-shelf-inner" ]
-                     [ shelf_svg ~shelf ~selected ~hot ~set_hover ~on_open_book
-                     ; Screen_case.tooltip ~wall hover
-                     ]
-                 ])
-          ]
+  let n_books = List.length (Trace_data.books_of_shelf shelf) in
+  Vdom.Node.div
+    ~attrs:
+      [ Vdom.Attr.class_ "lens-backdrop"
+      ; Vdom.Attr.on_click (fun _ -> on_close)
       ]
+    [ Vdom.Node.div
+        ~attrs:
+          [ Vdom.Attr.class_
+              (if dimmed then "lens-panel dimmed" else "lens-panel")
+          ; Vdom.Attr.create
+              "style"
+              (sprintf "transform-origin: 50%% %.0f%%" row_pct)
+          ; Vdom.Attr.on_click (fun _ -> Vdom.Effect.Stop_propagation)
+          ]
+        [ Vdom.Node.div
+            ~attrs:[ Vdom.Attr.class_ "lens-header" ]
+            [ Vdom.Node.div
+                ~attrs:[ Vdom.Attr.class_ "lens-title" ]
+                [ Vdom.Node.text shelf.function_name ]
+            ; Vdom.Node.span
+                ~attrs:[ Vdom.Attr.class_ "tag tag-accent" ]
+                [ Vdom.Node.text "shelf open" ]
+            ; (match shelf.baseline with
+               | None -> Vdom.Node.none
+               | Some (_ : Trace_data.Baseline.t) ->
+                 (* this shelf was re-benched: its open books compare against
+                    the previous run *)
+                 Vdom.Node.span
+                   ~attrs:[ Vdom.Attr.class_ "tag tag-outline" ]
+                   [ Vdom.Node.text "re-benched" ])
+            ; Vdom.Node.div
+                ~attrs:[ Vdom.Attr.class_ "lens-meta" ]
+                [ Vdom.Node.text
+                    (sprintf
+                       "%s:%d · %d samples · %d %s"
+                       wall.file
+                       shelf.line
+                       (List.length shelf.samples)
+                       n_books
+                       (if n_books = 1 then "book" else "books"))
+                ]
+            ; Vdom.Node.button
+                ~attrs:
+                  [ Vdom.Attr.class_ "btn btn-ghost lens-close"
+                  ; Vdom.Attr.on_click (fun _ -> on_close)
+                  ]
+                [ Vdom.Node.text "Back to the case" ]
+            ]
+        ; Vdom.Node.div
+            ~attrs:[ Vdom.Attr.class_ "lens-caption" ]
+            [ Vdom.Node.text
+                ("Every metric this function printed, fattest to thinnest — \
+                  the figures under the board are each book's per-call \
+                  value over its log. Click a fitted book to open its \
+                  regression."
+                 ^
+                 if List.is_empty shelf.summary
+                 then ""
+                 else
+                   " The almanac at the right shelves the summary stats — \
+                    no regression, so no opening it.")
+            ]
+        ; (if n_books = 0 && List.is_empty shelf.summary
+           then empty_shelf_note
+           else
+             Vdom.Node.div
+               ~attrs:[ Vdom.Attr.class_ "lens-shelf" ]
+               [ Vdom.Node.div
+                   ~attrs:[ Vdom.Attr.class_ "lens-shelf-inner" ]
+                   [ shelf_svg ~shelf ~selected ~hot ~set_hover ~on_open_book
+                   ; Screen_case.tooltip ~wall hover
+                   ]
+               ])
+        ]
+    ]
 ;;

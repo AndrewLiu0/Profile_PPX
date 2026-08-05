@@ -1,5 +1,25 @@
+; trace_data and hum carry no DOM dependencies, so they live as tiny
+; single-module libraries: the jsoo executable links them, and the native
+; expect tests in test/ can exercise the babel_trace.json parser directly.
+
+(library
+ (name trace_data)
+ (modules trace_data)
+ (libraries core yojson)
+ (preprocess
+  (pps ppx_jane)))
+
+(library
+ (name hum)
+ (modules hum)
+ (libraries core)
+ (preprocess
+  (pps ppx_jane)))
+
 (executable
  (name main)
+ (modules
+  (:standard \ trace_data hum))
  (modes js)
  (js_of_ocaml
   ; bonsai's scheduler uses OCaml effect handlers, so jsoo needs an effects
@@ -11,6 +31,6 @@
   ; OxCaml primitives the stock jsoo runtime does not implement; without
   ; them the bundle raises Failure before it renders. See the file.
   (javascript_files oxcaml_stubs.js))
- (libraries core bonsai_web virtual_dom yojson js_of_ocaml)
+ (libraries core bonsai_web virtual_dom yojson js_of_ocaml trace_data hum)
  (preprocess
   (pps ppx_jane js_of_ocaml-ppx)))

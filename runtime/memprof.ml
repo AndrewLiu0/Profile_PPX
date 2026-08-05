@@ -80,7 +80,6 @@ module Stat = struct
         |> String.concat ", "
       ;;
     end
-      
 
     module Sizes = Log2_sizes
 
@@ -127,8 +126,8 @@ module Stat = struct
     ;;
 
     (* peak_major_heap_words is a running max, not a counter: subtracting
-       gives a meaningless (usually 0) number, so the window's "diff"
-       keeps the max as of its end. *)
+       gives a meaningless (usually 0) number, so the window's "diff" keeps
+       the max as of its end. *)
     let diff (current : t) (smaller : t) : t =
       { peak_major_heap_words = current.peak_major_heap_words
       ; minor_collections =
@@ -200,6 +199,8 @@ module Stat = struct
     ; "live_words", float_of_int t.live.live_words
     ; "live_allocs", float_of_int t.live.live_allocs
     ]
+  ;;
+
   let to_string (t : t) : string =
     Printf.sprintf
       "minor allocations: %d (%d words) \n\
@@ -239,11 +240,11 @@ let global_major_counts = ref (Stat.Counts.zero ())
 let global_live_words = ref 0
 let global_live_allocs = ref 0
 
-(* The tag carried by a tracked block from birth to death: its size (to
-   undo at dealloc time) plus the call site that allocated it. Field is
-   named [site] here (fine, namespaced under Tag); local variables that
-   hold one are named [call_site]/[call_site_opt] below specifically to
-   avoid colliding with this field name in the same scope. *)
+(* The tag carried by a tracked block from birth to death: its size (to undo
+   at dealloc time) plus the call site that allocated it. Field is named
+   [site] here (fine, namespaced under Tag); local variables that hold one
+   are named [call_site]/[call_site_opt] below specifically to avoid
+   colliding with this field name in the same scope. *)
 module Tag = struct
   type t =
     { size : int
@@ -262,8 +263,8 @@ let infrastructure_source_prefix = "runtime/"
    stdlib one or this profiler's own infrastructure. Every file this project
    compiles lives at least one directory below the project root
    (demo/demo.ml, runtime/memprof.ml, lib/x/src/...), so dune passes the
-   compiler a path containing '/'; the installed stdlib is compiled with
-   bare filenames (array.ml, buffer.ml, camlinternalFormat.ml - confirmed by
+   compiler a path containing '/'; the installed stdlib is compiled with bare
+   filenames (array.ml, buffer.ml, camlinternalFormat.ml - confirmed by
    inspecting real leak-report output), so this is a real distinguishing
    signal rather than a guess. *)
 let is_own_source_file (filename : string) : bool =
@@ -275,16 +276,18 @@ let is_own_source_file (filename : string) : bool =
    allocated - which is frequently inside a stdlib function written in OCaml
    (e.g. [Array.init]'s internal loop lands in array.ml, not the caller's own
    line). Walk outward through entries.(1), entries.(2), ... until finding
-   the first frame that resolves to one of our own source files, so
-   different callers of the same stdlib function are attributed separately
-   instead of collapsing into one shared library-internal bucket.
+   the first frame that resolves to one of our own source files, so different
+   callers of the same stdlib function are attributed separately instead of
+   collapsing into one shared library-internal bucket.
 
    This walk pays real symbolication cost on the sampling hot path - the
-   thing call_site_to_string's laziness was built to avoid - because the
-   site key must be fixed once, at alloc time, so the matching dealloc can
-   find the same entry; there's no way to defer "which frame is the real
-   call site" to print time the way pretty-printing it is deferred. *)
-let call_site_of (allocation : Gc.Memprof.allocation) : Printexc.raw_backtrace_entry option =
+   thing call_site_to_string's laziness was built to avoid - because the site
+   key must be fixed once, at alloc time, so the matching dealloc can find
+   the same entry; there's no way to defer "which frame is the real call
+   site" to print time the way pretty-printing it is deferred. *)
+let call_site_of (allocation : Gc.Memprof.allocation)
+  : Printexc.raw_backtrace_entry option
+  =
   let entries = Printexc.raw_backtrace_entries allocation.callstack in
   let rec first_own_frame i =
     if i >= Array.length entries
@@ -297,7 +300,8 @@ let call_site_of (allocation : Gc.Memprof.allocation) : Printexc.raw_backtrace_e
                  match Printexc.Slot.location slot with
                  | Some loc -> is_own_source_file loc.filename
                  | None -> false)
-               slots -> Some entries.(i)
+               slots ->
+        Some entries.(i)
       | Some _ | None -> first_own_frame (i + 1))
   in
   match first_own_frame 0 with
@@ -309,11 +313,11 @@ let call_site_of (allocation : Gc.Memprof.allocation) : Printexc.raw_backtrace_e
    deliberately NOT part of Stat.t and NOT reset in stop_gc_tracker (unlike
    global_live_words/global_live_allocs below, which ARE reset per bracket).
    Named "outstanding", not "live", specifically to avoid looking like the
-   same counter as Stat.Live/global_live_words: this one answers "across
-   the whole program's life so far, which call site is cumulatively
-   responsible for the most still-outstanding memory" - a genuinely
-   different, never-reset question. This is the actual leak-detector;
-   Stat.live is just the per-call observation. *)
+   same counter as Stat.Live/global_live_words: this one answers "across the
+   whole program's life so far, which call site is cumulatively responsible
+   for the most still-outstanding memory" - a genuinely different,
+   never-reset question. This is the actual leak-detector; Stat.live is just
+   the per-call observation. *)
 module Site_stats = struct
   type t =
     { mutable outstanding_words : int
@@ -321,11 +325,17 @@ module Site_stats = struct
     }
 end
 
-let outstanding_by_site : (Printexc.raw_backtrace_entry, Site_stats.t) Hashtbl.t =
+let outstanding_by_site
+  : (Printexc.raw_backtrace_entry, Site_stats.t) Hashtbl.t
+  =
   Hashtbl.create 97
 ;;
 
-let bump_site (call_site : Printexc.raw_backtrace_entry) ~(words : int) ~(allocs : int) =
+let bump_site
+  (call_site : Printexc.raw_backtrace_entry)
+  ~(words : int)
+  ~(allocs : int)
+  =
   match Hashtbl.find_opt outstanding_by_site call_site with
   | Some entry ->
     entry.outstanding_words <- entry.outstanding_words + words;
@@ -392,8 +402,8 @@ let current_stat () : Stat.t =
    call site, when print_leak_report runs - never on the sampling hot path.
 
    One raw_backtrace_entry can resolve to several slots, not just one: when
-   the compiler inlines a call (e.g. Array.init's internals into its
-   caller), the two source locations collapse into a single entry, and
+   the compiler inlines a call (e.g. Array.init's internals into its caller),
+   the two source locations collapse into a single entry, and
    [backtrace_slots_of_raw_entry] returns both as separate slots - innermost
    (where the allocation instruction itself sits, often a stdlib file) first,
    outermost (the actual caller) later. Prefer the first slot in one of our
@@ -422,9 +432,7 @@ let call_site_location (site : Printexc.raw_backtrace_entry) : Site_location.t o
       | None -> None
       | Some loc ->
         let name =
-          match Printexc.Slot.name slots.(i) with
-          | Some n -> n
-          | None -> "?"
+          match Printexc.Slot.name slots.(i) with Some n -> n | None -> "?"
         in
         Some
           { Site_location.file = loc.filename
@@ -522,7 +530,8 @@ module Leak_report = struct
       outstanding_by_site;
     let entries = Hashtbl.fold (fun _ entry acc -> entry :: acc) merged [] in
     List.sort
-      (fun (a : Entry.t) (b : Entry.t) -> Int.compare b.outstanding_words a.outstanding_words)
+      (fun (a : Entry.t) (b : Entry.t) ->
+        Int.compare b.outstanding_words a.outstanding_words)
       entries
   ;;
 
@@ -613,15 +622,15 @@ let stop_gc_tracker (input : t) : Stat.t =
   (* Deactivate the tracker BEFORE computing anything below. current_stat
      ()'s own bookkeeping (Gc.quick_stat (), the Sizes.copy array copies)
      allocates - and until this moved above it, it ran while this exact
-     tracker was still active, sampling its own bookkeeping as if it were
-     the profiled function's work. Confirmed by measurement: every bracket
-     added ~314 words of self-observation (most of it building the printed
-     report this function used to produce itself), landing (after walking
-     past runtime/'s own frames) on whichever call site sat just outside
-     runtime/ in the backtrace - entirely unrelated to what the profiled
-     function itself allocated. Discarding first, before any of that
-     bookkeeping runs, removes the self-observation at the source instead
-     of filtering it out after the fact. *)
+     tracker was still active, sampling its own bookkeeping as if it were the
+     profiled function's work. Confirmed by measurement: every bracket added
+     ~314 words of self-observation (most of it building the printed report
+     this function used to produce itself), landing (after walking past
+     runtime/'s own frames) on whichever call site sat just outside runtime/
+     in the backtrace - entirely unrelated to what the profiled function
+     itself allocated. Discarding first, before any of that bookkeeping runs,
+     removes the self-observation at the source instead of filtering it out
+     after the fact. *)
   (match profiler with
    | Some tracker ->
      Gc.Memprof.stop ();

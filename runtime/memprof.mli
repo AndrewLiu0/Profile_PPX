@@ -33,7 +33,8 @@ module Stat : sig
 
   module Gc_counters : sig
     type t =
-      { peak_major_heap_words : int (** A running max: usually 0 when diffed. *)
+      { peak_major_heap_words : int
+      (** A running max: usually 0 when diffed. *)
       ; minor_collections : int
       ; major_collections : int
       }
@@ -41,7 +42,8 @@ module Stat : sig
 
   module Live : sig
     type t =
-      { live_words : int (** Allocated but not yet observed dead - not the same as reachable. *)
+      { live_words : int
+      (** Allocated but not yet observed dead - not the same as reachable. *)
       ; live_allocs : int
       }
   end
@@ -55,8 +57,8 @@ module Stat : sig
 
   val zero : unit -> t
 
-  (** The profiler's additive counters, as [(name, value)] rows. This list
-      is the single point of extension: a counter added here flows into the
+  (** The profiler's additive counters, as [(name, value)] rows. This list is
+      the single point of extension: a counter added here flows into the
       per-call regression, the printed report and the JSON export without
       touching [Measurement].
 
@@ -65,13 +67,14 @@ module Stat : sig
       [peak_major_heap_words] would produce a meaningless slope and go in
       [summary_metrics] instead. *)
   val metrics : t -> (string * float) list
-  val to_string : t -> string
+
   (** Human-readable rendering of one bracket's counts ([minor]/[major]
       allocations and their size histograms, GC cycle counts, [live]
-      allocations not yet proven dead). {!stop_gc_tracker} never prints -
-      it just returns a [Stat.t] - so a caller renders it with this, however
-      and whenever it likes (a console line today, structured data for a
-      future UI, or not at all). *)
+      allocations not yet proven dead). {!stop_gc_tracker} never prints - it
+      just returns a [Stat.t] - so a caller renders it with this, however and
+      whenever it likes (a console line today, structured data for a future
+      UI, or not at all). *)
+  val to_string : t -> string
 
   (** The stats no regression fits, as [(name, value)] rows: values that
       summarize a window rather than accumulate over calls. Today that is
@@ -86,9 +89,9 @@ type t
 
 val start_gc_tracker : unit -> t
 
-val stop_gc_tracker : t -> Stat.t
 (** Never prints. Returns the bracket's stats as data; call {!Stat.to_string}
     if you want a console line. *)
+val stop_gc_tracker : t -> Stat.t
 
 (** A call site's source position in parts. Exposed so consumers can group
     leak entries by file or line without parsing {!Leak_report.Entry.call_site}
@@ -116,8 +119,8 @@ module Leak_report : sig
 
   type t = Entry.t list
 
-  val create : unit -> t
   (** Snapshots the current whole-program leak table. *)
+  val create : unit -> t
 
   val diff : baseline:t -> current:t -> t
   (** What happened between two {!create} snapshots, keeping only call sites

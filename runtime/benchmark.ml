@@ -56,7 +56,6 @@ let analysis ?(quota = Quota.default) to_evaluate =
     let final_memeory_prof_stats =
       Memprof.stop_gc_tracker start_memory_prof
     in
-    printf "%s%!" (Memprof.Stat.to_string final_memeory_prof_stats);
     let elapsed_time = Time_float.diff end_time start_time in
     let elapsed_nanos =
       Int63.of_float (Time_float.Span.to_ns elapsed_time)
@@ -69,7 +68,11 @@ let analysis ?(quota = Quota.default) to_evaluate =
     (* Grow the batch geometrically, but by at least one call, so samples
        spread over many distinct batch sizes; a constant batch size would
        leave the regression a single x-value and no slope to fit. Clamped so
-       a [Num_calls] quota is never overshot. *)
+       a [Num_calls] quota is never overshot. The counter starts at 0, so the
+       first sample runs the thunk zero times — that batch is load-bearing:
+       it measures pure harness overhead and is what identifies the intercept
+       (the "one" predictor) in the regression. Do not "fix" it to start
+       at 1. *)
     let next_geometric =
       Float.iround_towards_zero_exn
         (Float.of_int current_runs *. Defaults.geometric_scale)

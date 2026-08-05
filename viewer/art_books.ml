@@ -1,9 +1,9 @@
 open Core
 open Virtual_dom
 
-(* One drawn book, shared between the case and the shelf lens: spine
-   rect, slanted top face, optional page hatch, optional head/tail bands,
-   spine label rotated -90. *)
+(* One drawn book, shared between the case and the shelf lens: spine rect,
+   slanted top face, optional page hatch, optional head/tail bands, spine
+   label rotated -90. *)
 
 module Tone = struct
   type t =
@@ -47,21 +47,25 @@ type t =
   ; bands : bool (* the lens's head/tail band pairs *)
   }
 
-(* Every book gets a name if it can physically hold one: the size follows
-   the spine's width down to a 6.5px whisper on the thinnest books. A name
-   that doesn't fit the height at that size first shrinks (a full name in
-   slightly smaller type beats a fat ellipsis), and only then ellipsizes.
-   Only a book too short for three characters goes unlabeled. [y_inset] is
-   the baseline's height above the book's base — the same value the caller
-   renders with — so the fit leaves real headroom, not assumed headroom. *)
+(* Every book gets a name if it can physically hold one: the size follows the
+   spine's width down to a 6.5px whisper on the thinnest books. A name that
+   doesn't fit the height at that size first shrinks (a full name in slightly
+   smaller type beats a fat ellipsis), and only then ellipsizes. Only a book
+   too short for three characters goes unlabeled. [y_inset] is the baseline's
+   height above the book's base — the same value the caller renders with — so
+   the fit leaves real headroom, not assumed headroom. *)
 let spine_label ~text ~w ~h ~y_inset ~max_size =
   if Float.( < ) w 5.
   then None
   else (
     let size = Float.clamp_exn ((w *. 0.5) +. 2.5) ~min:6.5 ~max:max_size in
     let budget = h -. y_inset -. 4. in
-    let fits s = Float.( <= ) (Float.of_int (String.length text) *. s *. 0.62) budget in
-    let shrunk = budget /. (Float.of_int (max 1 (String.length text)) *. 0.62) in
+    let fits s =
+      Float.( <= ) (Float.of_int (String.length text) *. s *. 0.62) budget
+    in
+    let shrunk =
+      budget /. (Float.of_int (max 1 (String.length text)) *. 0.62)
+    in
     let size, text =
       if fits size
       then size, text
@@ -71,7 +75,9 @@ let spine_label ~text ~w ~h ~y_inset ~max_size =
         let max_chars = Float.to_int (budget /. (size *. 0.62)) in
         size, String.prefix text (max 1 (max_chars - 1)) ^ "…")
     in
-    if Float.to_int (budget /. (size *. 0.62)) < 3 then None else Some (text, size))
+    if Float.to_int (budget /. (size *. 0.62)) < 3
+    then None
+    else Some (text, size))
 ;;
 
 let render ?(attrs = []) t =
@@ -88,7 +94,10 @@ let render ?(attrs = []) t =
   let spine =
     Svg.rect
       ~attrs:
-        [ Svg.x t.x; Svg.y top_y; Svg.width t.w; Svg.height t.h
+        [ Svg.x t.x
+        ; Svg.y top_y
+        ; Svg.width t.w
+        ; Svg.height t.h
         ; Svg.fill (Tone.spine t.tone)
         ]
       ()
@@ -98,9 +107,9 @@ let render ?(attrs = []) t =
     then []
     else (
       (* A band that would strike through the title is left off: the label
-         runs from its baseline up its own length, and only band lines
-         clear of that run (plus breathing room) are drawn. An unlabeled
-         spine keeps all four. *)
+         runs from its baseline up its own length, and only band lines clear
+         of that run (plus breathing room) are drawn. An unlabeled spine
+         keeps all four. *)
       let clear dy =
         match t.label with
         | None -> true

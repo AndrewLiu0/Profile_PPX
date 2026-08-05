@@ -3,7 +3,7 @@
 (generate_opam_files true)
 
 (package
- (name profile_ppx)
+ (name babel-bench)
  (depends
   (ocaml
    (>= 5.2.0))

@@ -13,7 +13,4 @@ let fulfilled t ~start ~num_calls =
   | Num_calls n -> num_calls >= n
 ;;
 
-let max_count = function
-  | Span _ -> Int.max_value
-  | Num_calls n -> n
-;;
+let max_count = function Span _ -> Int.max_value | Num_calls n -> n
