@@ -1,0 +1,69 @@
+# Build the viewer and publish _site/ to GitHub Pages — the hosted
+# drag-and-drop page users get. No trace rides along: the page starts
+# dark and parses whatever babel_trace.json is dropped on it, entirely
+# in the browser.
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a newer push supersedes an in-flight one.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # the first uncached run compiles the OxCaml switch + the bonsai
+    # stack; setup-ocaml's opam cache makes later runs minutes
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          # the viewer builds with OxCaml (local_ modes, +ox jsoo), so
+          # the switch mirrors the dev boxes: 5.2.0+ox from the oxcaml
+          # repository
+          ocaml-compiler: ocaml-variants.5.2.0+ox
+          opam-repositories: |
+            ox: https://github.com/oxcaml/opam-repository.git
+            default: https://github.com/ocaml/opam-repository.git
+      - name: Install dependencies
+        run: >-
+          opam install --yes
+          dune core yojson ppxlib ppx_jane expect_test_helpers_core
+          bonsai_web virtual_dom js_of_ocaml js_of_ocaml-ppx
+      - name: Test
+        run: opam exec -- dune runtest
+      - name: Build and stage the viewer
+        # stage.sh is the same script serve.sh uses locally, so the
+        # hosted page and the dev page are one artifact. The jsoo
+        # release build is the memory-hungry step; separate compilation
+        # under --effects=double-translation keeps each compile step
+        # within a standard runner's memory.
+        run: opam exec -- viewer/stage.sh
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # One-time repo setup still applies: Settings → Pages → Source must
+      # be "GitHub Actions" (configure-pages verifies, it cannot enable
+      # it with the default token).
+      - uses: actions/configure-pages@v5
+      - id: deployment
+        uses: actions/deploy-pages@v4

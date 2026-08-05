@@ -1,3 +1,5 @@
 (library
  (name runtime)
- (libraries unix core yojson))
+ (libraries unix core yojson)
+ (preprocess
+  (pps ppx_jane)))

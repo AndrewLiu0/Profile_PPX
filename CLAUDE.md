@@ -1,4 +1,4 @@
-# CLAUDE.md — Profile PPX
+# CLAUDE.md — Babel Bench
 
 ## About this project
 

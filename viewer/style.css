@@ -93,7 +93,65 @@ svg text { font-family: var(--font-serif); }
 }
 .kicker { margin-bottom: 10px; }
 .screen-caption { font-size: 15px; color: var(--color-neutral-700); font-style: italic; }
-.header-spacer { margin-left: auto; }
+.header-spacer {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* — the catalogue: search over rooms and shelves — */
+.search { position: relative; width: 250px; }
+.search-input {
+  font: inherit;
+  font-size: 14px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: 2px;
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+.search-input::placeholder { color: var(--color-neutral-600); font-style: italic; }
+.search-input:focus { border-color: var(--color-accent-700); }
+.search-results {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: var(--color-bg);
+  border: 1px solid var(--color-text);
+  box-shadow: var(--shadow-sm);
+  max-height: 264px;
+  overflow-y: auto;
+}
+.search-hit {
+  appearance: none;
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  padding: 7px 12px;
+  cursor: pointer;
+  color: var(--color-text);
+}
+.search-hit:hover { background: var(--color-accent-100); }
+.search-hit .hit-note {
+  color: var(--color-neutral-600);
+  font-style: italic;
+  font-size: 12.5px;
+  margin-left: 8px;
+}
+.search-empty {
+  padding: 7px 12px;
+  font-style: italic;
+  font-size: 13.5px;
+  color: var(--color-neutral-600);
+}
 
 /* — screen 01 layout — */
 .case-grid {
@@ -247,6 +305,11 @@ svg text { font-family: var(--font-serif); }
 .card-body { margin: 0; opacity: 0.85; }
 .card-meta { font-size: 11px; color: color-mix(in srgb, var(--color-text) 50%, transparent); }
 
+/* — the delta card's verdict: the words carry the direction (down/up);
+     the accents only underline it — */
+.delta-better { color: var(--color-accent-800); }
+.delta-worse { color: var(--color-accent-2-800); }
+
 /* — tables — */
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .table th {
@@ -285,7 +348,7 @@ svg text { font-family: var(--font-serif); }
 .babel-dialog-left { padding: 26px 18px 22px 34px; border-right: 1px solid var(--color-divider); }
 .babel-dialog-right { padding: 26px 34px 22px 26px; display: flex; flex-direction: column; gap: 14px; }
 .dialog-title { font-weight: 600; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: auto; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: auto; }
 
 /* — empty / loading states — */
 .empty-note { font-size: 15px; color: var(--color-neutral-700); max-width: 60ch; }
@@ -297,3 +360,19 @@ svg text { font-family: var(--font-serif); }
   padding: 12px 16px;
   width: fit-content;
 }
+
+/* — the hosted page's front door: drop or pick a trace — */
+.drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 22px 0;
+  padding: 26px 30px;
+  max-width: 60ch;
+  border: 2px dashed var(--color-neutral-400);
+  border-radius: 2px;
+  background: var(--color-neutral-100);
+}
+.drop-zone-title { font-size: 17px; font-weight: 600; }
+.drop-zone-note { font-size: 13px; color: var(--color-neutral-700); margin: 0; }

@@ -7,11 +7,14 @@ open Core
 let grouped_int v =
   let s = sprintf "%.0f" (Float.round_nearest v) in
   let neg, digits =
-    if String.is_prefix s ~prefix:"-" then true, String.drop_prefix s 1 else false, s
+    if String.is_prefix s ~prefix:"-"
+    then true, String.drop_prefix s 1
+    else false, s
   in
   let n = String.length digits in
   let groups =
-    List.groupi (String.to_list digits) ~break:(fun i _ _ -> (n - i) mod 3 = 0)
+    List.groupi (String.to_list digits) ~break:(fun i _ _ ->
+      (n - i) mod 3 = 0)
     |> List.map ~f:String.of_char_list
   in
   (if neg then "-" else "") ^ String.concat ~sep:" " groups
@@ -32,12 +35,13 @@ let sig3 v =
 let time_units = [ 1e9, "s"; 1e6, "ms"; 1e3, "µs"; 1., "ns" ]
 
 let time_unit_for nanos =
-  List.find time_units ~f:(fun (unit_scale, _) -> Float.( >= ) nanos unit_scale)
+  List.find time_units ~f:(fun (unit_scale, _) ->
+    Float.( >= ) nanos unit_scale)
   |> Option.value ~default:(1., "ns")
 ;;
 
-(* Three-ish significant figures with the unit picked by magnitude:
-   "1.96 µs", "24.3 ns", "118.0 µs". *)
+(* Three-ish significant figures with the unit picked by magnitude: "1.96
+   µs", "24.3 ns", "118.0 µs". *)
 let nanos v =
   let scale, unit_ = time_unit_for (Float.abs v) in
   let scaled = v /. scale in
@@ -51,9 +55,9 @@ let nanos v =
   num ^ " " ^ unit_
 ;;
 
-(* The time metric's display name follows the unit its value lands in: a
-   book worth 2.03 µs is a book of micros, not nanos. Every other metric
-   is its own name. *)
+(* The time metric's display name follows the unit its value lands in: a book
+   worth 2.03 µs is a book of micros, not nanos. Every other metric is its
+   own name. *)
 let time_name v =
   match snd (time_unit_for (Float.abs v)) with
   | "s" -> "seconds"
@@ -83,9 +87,9 @@ let log10_label v = sprintf "%.2f" (Float.log10 v)
 (* Axis ticks: a 1/2/5 step sized to give [target] ticks under [max].
 
    Comparisons use prefix [Float.( > )] rather than a local [Float.(...)]
-   open: inside the open, [max_value] silently resolves to
-   [Float.max_value] (1.8e308), which type-checks and turns the collect
-   loop into an unbounded one. *)
+   open: inside the open, [max_value] silently resolves to [Float.max_value]
+   (1.8e308), which type-checks and turns the collect loop into an unbounded
+   one. *)
 let nice_ticks ~max_value ~target =
   if Float.( <= ) max_value 0.
   then []
@@ -105,7 +109,9 @@ let nice_ticks ~max_value ~target =
       else 10. *. mag
     in
     let rec collect acc v =
-      if Float.( > ) v max_value then List.rev acc else collect (v :: acc) (v +. step)
+      if Float.( > ) v max_value
+      then List.rev acc
+      else collect (v :: acc) (v +. step)
     in
     collect [] step)
 ;;

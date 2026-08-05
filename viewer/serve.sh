@@ -1,26 +1,14 @@
 #!/usr/bin/env bash
-# Build the viewer, stage it with the freshest trace, and serve it.
+# Stage the viewer with the freshest trace and serve it — the local dev
+# loop. The build + staging live in stage.sh, shared with the Pages
+# deploy, so the page served here is byte-for-byte the hosted one.
 #   viewer/serve.sh            # http://localhost:8000
 #   PORT=9000 viewer/serve.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# release profile: 2.4MB minified bundle vs the 94MB dev artifact —
-# the dev bundle leaves the page blank for ~10s while it parses
-dune build --profile release viewer/main.bc.js
-
+viewer/stage.sh
 STAGE=_site
-mkdir -p "$STAGE"
-chmod -R u+w "$STAGE" 2>/dev/null || true
-cp viewer/style.css "$STAGE"/
-cp _build/default/viewer/main.bc.js "$STAGE"/
-chmod u+w "$STAGE"/main.bc.js
-
-# Cache-bust the script URL with the bundle's checksum: a browser that
-# cached an old bundle under the bare name can never serve it for this
-# index, even before the no-cache headers below kick in.
-V=$(cksum "$STAGE"/main.bc.js | cut -d' ' -f1)
-sed "s/main\.bc\.js/main.bc.js?v=$V/" viewer/index.html > "$STAGE"/index.html
 
 if [ -f babel_trace.json ]; then
   cp babel_trace.json "$STAGE"/
