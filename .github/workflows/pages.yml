@@ -42,7 +42,12 @@ jobs:
           dune core yojson ppxlib ppx_jane expect_test_helpers_core
           bonsai_web virtual_dom js_of_ocaml js_of_ocaml-ppx
       - name: Test
-        run: opam exec -- dune runtest
+        # --sandbox none: ppx_expect's runner reads test sources back to
+        # write .corrected files; under dune's sandbox that read lands in
+        # the sandbox dir and crashes with Sys_error, burying the real
+        # diff. Unsandboxed, a failing expectation fails as a readable
+        # diff instead.
+        run: opam exec -- dune runtest --sandbox none
       - name: Build and stage the viewer
         # stage.sh is the same script serve.sh uses locally, so the
         # hosted page and the dev page are one artifact. The jsoo

@@ -62,8 +62,13 @@ let words_of_representation ~fields (representation : Types.record_representatio
     (* [@@unboxed] single-constructor variant: the constructor is
        erased, the "block" is the bare field - nothing is allocated *)
     0
-  | Record_boxed _ | Record_inlined _ | Record_float | Record_ufloat
-  | Record_mixed _ -> fields
+  (* Deliberate wildcard on a variant: [record_representation] belongs to
+     compiler-libs and gains/renames constructors between +ox snapshots
+     (CI's switch and the dev boxes resolve the same "5.2.0+ox" to
+     different revisions). Every representation that isn't one of the two
+     unboxed cases above is a block that costs its fields, so the
+     wildcard is the portable spelling of "boxed". *)
+  | _ -> fields
 ;;
 
 let loc_key (loc : Location.t) =
