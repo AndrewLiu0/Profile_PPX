@@ -6,7 +6,7 @@ open Expect_test_helpers_core
    the run didn't touch survives verbatim. *)
 
 let merge ~previous ~fresh =
-  Runtime.Trace.For_testing.merge
+  Babel_bench_runtime.Trace.For_testing.merge
     ~previous:(Yojson.Safe.from_string previous)
     ~fresh:(Yojson.Safe.from_string fresh)
   |> Yojson.Safe.pretty_to_string
@@ -443,11 +443,54 @@ let%expect_test "wall-level fields only the previous file carries survive \
     |}]
 ;;
 
+let%expect_test "the writing runtime's version wins the merge; top-level \
+                 fields only the previous file carries survive"
+  =
+  merge
+    ~previous:
+      (sprintf
+         {|{ "version": 1, "written_by": "an older runtime",
+             "walls": [ %s ] }|}
+         (wall
+            ~file:"demo/demo.ml"
+            [ shelf ~name:"fib" ~line:4 ~nanos:100. () ]))
+    ~fresh:
+      (sprintf
+         {|{ "version": 1, "walls": [ %s ] }|}
+         (wall
+            ~file:"demo/demo.ml"
+            [ shelf ~name:"fib" ~line:4 ~nanos:25. () ]));
+  [%expect
+    {|
+    {
+      "version": 1,
+      "walls": [
+        {
+          "file": "demo/demo.ml",
+          "shelves": [
+            {
+              "function": "fib",
+              "line": 4,
+              "per_call": { "nanos": 25 },
+              "samples": [ { "runs": 1, "nanos": 25 } ],
+              "baseline": {
+                "per_call": { "nanos": 100 },
+                "samples": [ { "runs": 1, "nanos": 100 } ]
+              }
+            }
+          ]
+        }
+      ],
+      "written_by": "an older runtime"
+    }
+    |}]
+;;
+
 let%expect_test "a file that parses as JSON but is not a trace refuses to \
                  merge (save then falls back to a fresh write)"
   =
   require_does_raise (fun () ->
-    Runtime.Trace.For_testing.merge
+    Babel_bench_runtime.Trace.For_testing.merge
       ~previous:(Yojson.Safe.from_string {|{ "not_walls": [] }|})
       ~fresh:(Yojson.Safe.from_string {|{ "walls": [] }|}));
   [%expect {| ("Trace.merge: missing field" (name walls)) |}]

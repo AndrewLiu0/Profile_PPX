@@ -2,6 +2,7 @@
  (name ppx_profile)
  (public_name babel-bench)
  (kind ppx_rewriter)
+ (ppx_runtime_libraries babel_bench_runtime)
  (libraries ppxlib)
  (preprocess
   (pps ppxlib.metaquot)))

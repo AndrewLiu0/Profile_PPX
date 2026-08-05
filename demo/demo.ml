@@ -100,5 +100,5 @@ let () =
   Printf.printf "fill_buffer 1000 -> %d chars\n" (Buffers.fill_buffer 1000);
   Printf.printf "blit_bytes 4096 -> %c\n" (Buffers.blit_bytes 4096)
 ;;
-(* print_string (Runtime.Memprof.Leak_report.to_string
-   (Runtime.Memprof.Leak_report.create ())) *)
+(* print_string (Babel_bench_runtime.Memprof.Leak_report.to_string
+   (Babel_bench_runtime.Memprof.Leak_report.create ())) *)

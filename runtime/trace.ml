@@ -7,7 +7,7 @@ type entry =
   ; measurement : Measurement.t
   ; leaks : Memprof.Leak_report.t
     (* what this binding left outstanding, by allocating call site -
-       already narrowed to this call's window by [Runtime.bench] *)
+       already narrowed to this call's window by [Babel_bench_runtime.bench] *)
   ; types : Type_counts.t
     (* record constructions in the same window, by constructing site -
        resolved to actual type names at export, if a table is given *)
@@ -22,6 +22,12 @@ let record ~file ~line ~function_name ~leaks ~types measurement =
 
 let env_var = "PROFILE_TRACE"
 let type_table_env_var = "PROFILE_TYPE_TABLE"
+
+(* The trace format is published API: bump only for changes a version-1
+   reader cannot ignore (renaming or re-shaping existing fields). Adding
+   an optional field is not such a change — readers look fields up by
+   name and skip unknowns. *)
+let schema_version = 1
 
 (* The site -> (type, words-per-alloc) table the type_table/ tool wrote
    by reading the build's .cmt files. The runtime cannot build this
@@ -99,7 +105,7 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
      thing as the binding it hangs under: the site may be a line no
      [let%profile] wraps (a caller's line, reached by walking out of the
      stdlib), and one binding usually owns several. What makes the nesting
-     honest is that [Runtime.bench] has already narrowed each list to the
+     honest is that [Babel_bench_runtime.bench] has already narrowed each list to the
      window of one profiled call, so every entry here was retained by this
      shelf's binding. Position is exported in parts so a consumer can place
      an entry by file and line without parsing the display string. *)
@@ -144,7 +150,7 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
      null: the count is still real, only its identity is missing (stale
      table, or a build whose .cmt was never read). Word totals are exact,
      not sampled - count × compile-time size - but they are the window's
-     GROSS construction total (every run [Runtime.bench] made), the same
+     GROSS construction total (every run [Babel_bench_runtime.bench] made), the same
      basis as [sizes], and an upper bound where the optimizer lifted a
      construction the ppx's constant test could not see. *)
   let types_to_json (counts : Type_counts.t) =
@@ -228,7 +234,10 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
       ; "shelves", `List (List.map shelves ~f:shelf_to_json)
       ]
   in
-  `Assoc [ "walls", `List (List.map files_in_order ~f:wall_to_json) ]
+  `Assoc
+    [ "version", `Int schema_version
+    ; "walls", `List (List.map files_in_order ~f:wall_to_json)
+    ]
 ;;
 
 (* ——— Merge-on-save ———
@@ -385,7 +394,20 @@ let merge ~previous ~fresh =
     @ List.filter fresh_walls ~f:(fun fresh_wall ->
       Option.is_none (find_wall previous_walls (wall_file fresh_wall)))
   in
-  `Assoc [ "walls", `List merged_walls ]
+  (* Top level mirrors the wall merge: this writer's fields win
+     ([version], [walls]), and fields only the previous file carries —
+     written by another runtime version — ride along. *)
+  match fresh, previous with
+  | `Assoc fresh_fields, `Assoc previous_fields ->
+    let merged_fields =
+      List.map fresh_fields ~f:(fun (name, v) ->
+        if String.equal name "walls" then name, `List merged_walls else name, v)
+    in
+    let fresh_has name = List.Assoc.mem fresh_fields name ~equal:String.equal in
+    `Assoc
+      (merged_fields
+       @ List.filter previous_fields ~f:(fun (name, _) -> not (fresh_has name)))
+  | other, _ -> other
 ;;
 
 (* A missing table is the normal case (the tool is an extra, manual

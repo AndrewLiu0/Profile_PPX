@@ -12,10 +12,10 @@ module Profile_only = Profile_only
 module Trace = Trace
 
 (** Referenced by ppx-generated code: the instrumentation in front of
-    every record literal calls {!Type_counts.incr}, so any file
-    preprocessed by [ppx_profile] that constructs records needs [Runtime]
-    in scope — the same requirement [%profile]'s [Runtime.bench] call
-    already imposes. *)
+    every record literal calls {!Type_counts.incr}, and [%profile]
+    expands to a {!bench} call — both fully qualified, so a preprocessed
+    file needs this library linked, never opened. The rewriter's
+    [ppx_runtime_libraries] declaration links it automatically. *)
 module Type_counts = Type_counts
 
 val set_default_quota : Quota.t -> unit

@@ -1,5 +1,6 @@
 (library
- (name runtime)
+ (name babel_bench_runtime)
+ (public_name babel-bench.runtime)
  (libraries unix core yojson)
  (preprocess
   (pps ppx_jane)))

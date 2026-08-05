@@ -1,5 +1,34 @@
 open Core
 
+(* The math, in brief:
+
+   Each sample is one batch: y = a metric's total over [runs] calls, x =
+   named predictor columns. We fit y = Xβ by ordinary least squares — β
+   minimizing Σ(y − Xβ)² — via the normal equations (XᵀX)β = Xᵀy, solved by
+   Gaussian elimination (k ≤ 4).
+
+   Reading β: "one" is constantly 1, so its coefficient is the intercept —
+   per-batch harness overhead, identified by the runs = 0 first batch;
+   "runs"'s coefficient is the per-call cost (the number we report as
+   [per_call]); any further predictor is a nuisance covariate soaking up
+   noise that covaries with the response (GC pauses in a time metric).
+
+   Choices: every model is [one + runs] plus ≤ 2 nuisances from a causal
+   whitelist (GC events may explain time; nothing explains an allocation
+   counter, since allocation causes collection). Constant columns are dropped
+   first — collinear with "one", singular by construction. Candidates are
+   scored by BIC = n·ln(RSS/n) + k·ln(n): fit reward plus ln(n) rent per
+   coefficient, so a predictor must earn its residual reduction; within 2 BIC
+   of the best we take the smaller model.
+
+   Variables: y the response — one metric's per-batch totals (length n) X the
+   n×k design matrix: one row per sample, one column per predictor; Xᵀ is its
+   transpose x one predictor column ("one", "runs", "minor_gcs", …) β the k
+   fitted coefficients, one per predictor n number of samples (batches) k
+   number of predictors in the candidate model RSS residual sum of squares,
+   Σ(y − Xβ)² — the fit's total squared miss BIC the model-selection score
+   above; lower is better *)
+
 type t =
   { name : string
   ; samples : Sample_structure.t array
@@ -352,8 +381,8 @@ let summary t =
 
 (* Pick a readable unit for a per-call time: 1355.2 ns reads better as
    "1.36us", and 50_194_925.6 ns as "50.19ms". The unit comes from the
-   magnitude so a negative value (an intercept can be) scales the same way
-   as its positive twin. *)
+   magnitude so a negative value (an intercept can be) scales the same way as
+   its positive twin. *)
 let nanos_to_string_hum nanos =
   let magnitude = Float.abs nanos in
   if Float.( < ) magnitude 1_000.
@@ -403,8 +432,8 @@ let to_string_hum t =
     in
     let slope = coefficient fitted_model "runs" in
     let intercept = coefficient fitted_model "one" in
-    (* Signs are spliced by hand so a negative coefficient reads
-       " - 9.47ms", never " + -9474396.83ns". *)
+    (* Signs are spliced by hand so a negative coefficient reads " - 9.47ms",
+       never " + -9474396.83ns". *)
     let signed_term c = if Float.( < ) c 0. then "-" else "+" in
     let overhead =
       if Float.( < ) (Float.abs intercept) 0.005

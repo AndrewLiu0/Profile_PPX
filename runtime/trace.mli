@@ -3,7 +3,8 @@
     at exit as babel_trace.json — the Babel Bench viewer's data contract:
 
     {v
-     { "walls": [
+     { "version": 1,
+       "walls": [
          { "file": "demo/demo.ml",
            "shelves": [
              { "function": "fib",
@@ -25,6 +26,12 @@
                    "allocs": 6, "words": 30006 } ] } ] } ] }
     v}
 
+    [version] is the schema version, bumped only for changes a reader of
+    the previous version cannot skip (renaming or re-shaping existing
+    fields — new optional fields are not a bump, readers look fields up
+    by name and ignore unknowns). Traces written before the field
+    existed are version 1.
+
     A wall per source file (first-measured order), a shelf per profiled
     binding (sorted by line); metric names inside [per_call], [models],
     [summary] and the sample rows are data discovered from the measurements,
@@ -38,13 +45,13 @@
     merges the fresh run into the file, moving each re-measured shelf's
     previous [per_call] + [samples] into its [baseline] (one deep — the run
     before last is dropped) and keeping every shelf the run did not measure
-    verbatim. With the {!Runtime.Profile_only} filter this is the
+    verbatim. With the {!Babel_bench_runtime.Profile_only} filter this is the
     edit-compare loop: a [PROFILE_ONLY=fib] rerun re-measures only [fib], so
     its shelf carries both measurements and every other shelf is untouched.
     Deleting the trace file gives a fresh, baseline-free run.
 
     [leaks] lists the allocating call sites this binding left outstanding,
-    biggest first, already narrowed by [Runtime.bench] to the window of
+    biggest first, already narrowed by [Babel_bench_runtime.bench] to the window of
     that binding's own call. Where [per_call]'s [live_words] says how much
     a call retains, this says which line it was retained at - so the two
     answer different halves of the same question. A site is not itself a
@@ -77,7 +84,7 @@
     while rows EXCEEDING it mean the optimizer stack-allocated
     constructions that never reached either heap. *)
 
-(** Called by [Runtime.bench] after each top-level measurement. A binding
+(** Called by [Babel_bench_runtime.bench] after each top-level measurement. A binding
     recorded again (re-entered from the top level) replaces its earlier
     measurement in the export. *)
 val record

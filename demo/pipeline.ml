@@ -14,7 +14,7 @@
 
    The ppx instruments EVERY record literal in every file it
    preprocesses, %profile or not - but [Type_counts.incr] only counts
-   while [Runtime.bench] has the gate open ([Type_counts.active]).
+   while [Babel_bench_runtime.bench] has the gate open ([Type_counts.active]).
    Stages 2-3 open that gate by hand, with the exact call [bench] makes
    for you automatically, to show the mechanism directly. *)
 
@@ -70,7 +70,7 @@ let banner stage title =
 ;;
 
 let counters () =
-  print_string (Runtime.Type_counts.to_string (Runtime.Type_counts.create ()))
+  print_string (Babel_bench_runtime.Type_counts.to_string (Babel_bench_runtime.Type_counts.create ()))
 ;;
 
 (* This file's rows of the site->type sidecar, verbatim. *)
@@ -117,43 +117,43 @@ let print_our_shelves trace_file =
 ;;
 
 let () =
-  Runtime.set_default_quota (Runtime.Quota.Num_calls 1);
+  Babel_bench_runtime.set_default_quota (Babel_bench_runtime.Quota.Num_calls 1);
   banner 1 "compile time (not printable from here)";
   Printf.printf
     "  Every literal below was rewritten at build time to\n\
-    \  (Runtime.Type_counts.incr[_constant] ~site:\"file:line:col\"; ...) -\n\
+    \  (Babel_bench_runtime.Type_counts.incr[_constant] ~site:\"file:line:col\"; ...) -\n\
     \  unconditionally, %%profile or not. What gates it is stage 2:\n";
   banner 2 "the gate: incr counts nothing until something opens it";
   Printf.printf "  build_tags 5, called plain (no bench call on the stack):\n";
   build_tags 5;
   counters ();
   Printf.printf
-    "  Runtime.Type_counts.set_active is exactly what Runtime.bench\n\
+    "  Babel_bench_runtime.Type_counts.set_active is exactly what Babel_bench_runtime.bench\n\
     \  calls for you around a %%profile call. Opening it by hand around\n\
     \  the SAME build_tags 5 call:\n";
-  Runtime.Type_counts.set_active true;
+  Babel_bench_runtime.Type_counts.set_active true;
   build_tags 5;
-  Runtime.Type_counts.set_active false;
+  Babel_bench_runtime.Type_counts.set_active false;
   counters ();
   banner 3 "a window: two snapshots, subtracted (still needs the gate open)";
-  Runtime.Type_counts.set_active true;
-  let baseline = Runtime.Type_counts.create () in
+  Babel_bench_runtime.Type_counts.set_active true;
+  let baseline = Babel_bench_runtime.Type_counts.create () in
   build_tags 3;
   let window =
-    Runtime.Type_counts.diff ~baseline ~current:(Runtime.Type_counts.create ())
+    Babel_bench_runtime.Type_counts.diff ~baseline ~current:(Babel_bench_runtime.Type_counts.create ())
   in
-  Runtime.Type_counts.set_active false;
-  print_string (Runtime.Type_counts.to_string window);
+  Babel_bench_runtime.Type_counts.set_active false;
+  print_string (Babel_bench_runtime.Type_counts.to_string window);
   banner 4 "a profiled call (bench brackets the measured run only)";
   Printf.printf "  pipeline_demo 1000 = %d\n" (pipeline_demo 1000);
   Printf.printf "  counters after (note the (constant literal) tags):\n";
   counters ();
   banner 5 "the sidecar: sites resolved from the .cmt typedtree";
-  (match Sys.getenv_opt Runtime.Trace.type_table_env_var with
+  (match Sys.getenv_opt Babel_bench_runtime.Trace.type_table_env_var with
    | None ->
      Printf.printf
        "  %s unset - stage 6 will show raw <site> rows\n"
-       Runtime.Trace.type_table_env_var
+       Babel_bench_runtime.Trace.type_table_env_var
    | Some table_file -> print_our_sites table_file);
   banner 6 "the join: counts x table -> per-type rows";
   Printf.printf
@@ -161,18 +161,18 @@ let () =
     \  (constant + immutable = static); the gap under the window total\n\
     \  is the [keep] cons cells (3 per iteration, 2w each) + bracket:\n";
   let preview = "pipeline_trace_preview.json" in
-  Runtime.Trace.save ~filename:preview;
+  Babel_bench_runtime.Trace.save ~filename:preview;
   print_our_shelves preview;
   banner 7 "records outside any %profile call are not counted at all";
-  let before = Runtime.Type_counts.create () in
+  let before = Babel_bench_runtime.Type_counts.create () in
   Printf.printf
     "  checksum = %d - built with no bench call anywhere on the stack:\n"
     (checksum { label = 1; weight = 2 } { clicks = 0; step = 1 } { u = 7 });
   (match
-     Runtime.Type_counts.diff ~baseline:before ~current:(Runtime.Type_counts.create ())
+     Babel_bench_runtime.Type_counts.diff ~baseline:before ~current:(Babel_bench_runtime.Type_counts.create ())
    with
    | [] ->
      Printf.printf
        "  table unchanged - incr no-op'd on all three of checksum's literals\n"
-   | window -> print_string (Runtime.Type_counts.to_string window))
+   | window -> print_string (Babel_bench_runtime.Type_counts.to_string window))
 ;;

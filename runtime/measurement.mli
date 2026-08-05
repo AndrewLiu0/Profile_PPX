@@ -134,6 +134,6 @@ module For_testing : sig
   (** [measurement ~name rows] fabricates a measurement from
       [(runs, nanos, minor_gcs)] rows, every other counter zero — tests need
       exact sample columns, and [Sample_structure] is not reachable through
-      the [Runtime] library interface. *)
+      the [Babel_bench_runtime] library interface. *)
   val measurement : name:string -> (int * int * int) list -> t
 end

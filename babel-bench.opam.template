@@ -1,0 +1,3 @@
+# The runtime reads /proc/self/{status,stat,maps} for OS counters and
+# VMA snapshots; there is no fallback on other systems.
+available: os = "linux"

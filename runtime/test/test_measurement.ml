@@ -1,5 +1,5 @@
 open! Core
-module Measurement = Runtime.Measurement
+module Measurement = Babel_bench_runtime.Measurement
 
 (* Fabricated measurements: each row is one sample's (runs, nanos, minor_gcs)
    columns, every other counter zero. Exact small integers keep the linear

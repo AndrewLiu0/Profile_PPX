@@ -11,10 +11,10 @@ let rec wrap_body ~loc ~name expr =
     }
   | _ ->
     (* Innermost body reached. [%expr ...] is a metaquot quotation. The body
-       is captured as a thunk so [Runtime.bench] owns its execution and can
+       is captured as a thunk so [Babel_bench_runtime.bench] owns its execution and can
        run it in batches (or plainly, on recursive calls). *)
     [%expr
-      Runtime.bench
+      Babel_bench_runtime.bench
         ~file:[%e estring ~loc loc.loc_start.pos_fname]
         ~line:[%e eint ~loc loc.loc_start.pos_lnum]
         ~function_name:[%e estring ~loc name]
@@ -64,7 +64,7 @@ let extension =
 (* ——— Record-construction counting ———
 
    A second, whole-file pass: every record literal gets a
-   [Runtime.Type_counts.incr ~site:"file:line:col"] bumped just before
+   [Babel_bench_runtime.Type_counts.incr ~site:"file:line:col"] bumped just before
    it. The site string is the only thing recorded — a ppx runs before
    the type checker, so the literal has no type yet and none is guessed
    here. The type_table/ tool later reads the compiler's .cmt output
@@ -76,7 +76,7 @@ let extension =
    are seen too, carrying their original locations. *)
 
 (* Syntactically-constant literals are still counted, but through
-   {!Runtime.Type_counts.incr_constant}, which tags the site: for an
+   {!Babel_bench_runtime.Type_counts.incr_constant}, which tags the site: for an
    IMMUTABLE record type the compiler lifts such a literal to static
    data — `{ x = 1; y = 2 }` allocates nothing at run time, even rebuilt
    in a loop (verified empirically on this toolchain) — so the export
@@ -125,11 +125,11 @@ let count_before ~constant ~site_loc expr =
   in
   if constant then
     [%expr
-      Runtime.Type_counts.incr_constant ~site:[%e estring ~loc site];
+      Babel_bench_runtime.Type_counts.incr_constant ~site:[%e estring ~loc site];
       [%e expr]]
   else
     [%expr
-      Runtime.Type_counts.incr ~site:[%e estring ~loc site];
+      Babel_bench_runtime.Type_counts.incr ~site:[%e estring ~loc site];
       [%e expr]]
 
 let instrument_records =

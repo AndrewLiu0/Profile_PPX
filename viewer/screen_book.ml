@@ -338,8 +338,11 @@ let chart
       ]
     | _ -> []
   in
-  (* Hollow, behind the fresh dots: the baseline reads as the ghost of the
-     previous run, never fighting the run on show. *)
+  (* Hollow, behind the fresh dots — and wider than they are (r 6.5 vs 4.5):
+     both runs share the deterministic batch schedule, so an unchanged metric
+     puts every baseline sample exactly under a fresh dot, and a smaller
+     ring would vanish there. At this size a coincident pair reads as a halo
+     around the solid dot: "both runs landed here". *)
   let baseline_dots =
     Svg.g
       ~attrs:
@@ -354,7 +357,7 @@ let chart
            ~attrs:
              [ Svg.fattr "cx" (x_px px)
              ; Svg.fattr "cy" (y_px py)
-             ; Svg.fattr "r" 3.5
+             ; Svg.fattr "r" 6.5
              ]
            [ Svg.node
                "title"

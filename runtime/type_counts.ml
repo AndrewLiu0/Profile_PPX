@@ -22,7 +22,7 @@ end
 
 let by_site : (string, Counter.t) Hashtbl.t = Hashtbl.create 97
 
-(* True for the dynamic extent of a [Runtime.bench] call - set/cleared
+(* True for the dynamic extent of a [Babel_bench_runtime.bench] call - set/cleared
    there, alongside [currently_benchmarking], covering the same span
    (direct run through every measured batch). A ppx-generated [incr]
    call is unconditional in the source: it fires for every record

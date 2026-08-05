@@ -1,5 +1,5 @@
 (executables
  (names demo light pipeline)
- (libraries core unix runtime yojson)
+ (libraries core unix babel_bench_runtime yojson)
  (preprocess
   (pps ppx_jane ppx_profile)))

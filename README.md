@@ -20,6 +20,28 @@ machine.
 
 [hosted viewer]: https://andrewliu0.github.io/Profile_PPX/
 
+## Install
+
+Babel Bench targets the [OxCaml] toolchain and Linux (the runtime reads
+`/proc` for OS counters and VMA snapshots). In a `5.2.0+ox` switch:
+
+```sh
+opam install babel-bench    # or, before the release lands:
+opam pin add babel-bench git+https://github.com/AndrewLiu0/Profile_PPX.git
+```
+
+then preprocess with the rewriter — the runtime library is linked
+automatically:
+
+```
+(executable
+ (name my_program)
+ (preprocess
+  (pps babel-bench)))
+```
+
+[OxCaml]: https://oxcaml.org/
+
 ## The edit-compare loop
 
 1. Profile once — that run is your baseline.

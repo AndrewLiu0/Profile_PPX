@@ -61,9 +61,11 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # One-time repo setup still applies: Settings → Pages → Source must
-      # be "GitHub Actions" (configure-pages verifies, it cannot enable
-      # it with the default token).
+      # enablement provisions the Pages site on first deploy (source
+      # "GitHub Actions") via the API — the workflow-level pages:write
+      # permission is what authorizes it, no Settings toggle needed.
       - uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - id: deployment
         uses: actions/deploy-pages@v4

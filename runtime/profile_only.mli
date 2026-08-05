@@ -1,5 +1,5 @@
 (** The [PROFILE_ONLY] re-bench filter. When the environment variable is set,
-    {!Runtime.bench} measures only the [let%profile] bindings it names; every
+    {!Babel_bench_runtime.bench} measures only the [let%profile] bindings it names; every
     other binding runs un-instrumented, skipping its whole sampling quota.
     Combined with {!Trace.save}'s merge-on-save, this is the fast
     edit-compare loop: rerun with [PROFILE_ONLY=fib] and only [fib]'s shelf
@@ -30,7 +30,7 @@ val from_env : unit -> t option
 
 (** The text of the first pattern accepting the binding, or [None] when the
     filter rejects it. Returning the pattern (rather than a bool) lets
-    {!Runtime.bench} track which patterns ever fired, so a typo'd pattern
+    {!Babel_bench_runtime.bench} track which patterns ever fired, so a typo'd pattern
     warns at exit even beside a working one. *)
 val first_match : t -> file:string -> function_name:string -> string option
 

@@ -2,17 +2,17 @@ open! Core
 
 (* The PROFILE_ONLY pattern language: bare names match anywhere,
    [file:function] pins to a file by full path or [/]-boundary suffix.
-   [first_match] names the pattern that fired — what [Runtime.bench] records
+   [first_match] names the pattern that fired — what [Babel_bench_runtime.bench] records
    so unfired patterns can warn at exit. *)
 
 let show ~filter cases =
-  let t = Runtime.Profile_only.of_string filter in
+  let t = Babel_bench_runtime.Profile_only.of_string filter in
   List.iter cases ~f:(fun (file, function_name) ->
     printf
       "%-24s %-10s %s\n"
       file
       function_name
-      (match Runtime.Profile_only.first_match t ~file ~function_name with
+      (match Babel_bench_runtime.Profile_only.first_match t ~file ~function_name with
        | Some pattern -> "matches " ^ pattern
        | None -> "no"))
 ;;
@@ -95,8 +95,8 @@ let%expect_test "colon edges: whitespace around the colon is noise, an \
     |}];
   print_s
     [%sexp
-      (Runtime.Profile_only.pattern_texts
-         (Runtime.Profile_only.of_string "demo.ml: fib, :size, sort:")
+      (Babel_bench_runtime.Profile_only.pattern_texts
+         (Babel_bench_runtime.Profile_only.of_string "demo.ml: fib, :size, sort:")
        : string list)];
   [%expect {| ("demo.ml: fib" :size) |}]
 ;;

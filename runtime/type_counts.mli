@@ -13,7 +13,7 @@
     Counters are cumulative for the life of the program and never reset,
     like [Memprof]'s [outstanding_by_site]: every bump happens between
     one {!create} snapshot and the next, so windows recovered with
-    {!diff} decompose the running totals exactly. [Runtime.bench]
+    {!diff} decompose the running totals exactly. [Babel_bench_runtime.bench]
     brackets each profiled call with such a pair, the same way it
     brackets {!Memprof.Leak_report}.
 
@@ -21,7 +21,7 @@
     inserts one in front of every record literal in every file it
     preprocesses, whether or not that file has a [%profile] binding —
     but a no-op at RUN TIME unless {!set_active} has most recently been
-    called with [true]. [Runtime.bench] is the only caller: it flips the
+    called with [true]. [Babel_bench_runtime.bench] is the only caller: it flips the
     flag on for the dynamic extent of a profiled call (direct run
     through every measured batch) and off when the call returns. This is
     what confines counting to "while a profiled call is running" rather
@@ -59,7 +59,7 @@ end
 type t = Entry.t list
 
 val set_active : bool -> unit
-(** Called by [Runtime.bench] to open and close the window in which
+(** Called by [Babel_bench_runtime.bench] to open and close the window in which
     {!incr}/{!incr_constant} actually count anything; not intended for
     hand-written calls outside it (tests that want to exercise {!incr}
     directly must bracket their own calls with this). *)
@@ -79,7 +79,7 @@ val incr_constant : site:string -> unit
 
 val create : unit -> t
 (** Snapshots the whole-program table, biggest count first. Allocates
-    freely — callers ([Runtime.bench]) only snapshot outside tracker
+    freely — callers ([Babel_bench_runtime.bench]) only snapshot outside tracker
     brackets, where allocation is not being sampled. *)
 
 val diff : baseline:t -> current:t -> t
