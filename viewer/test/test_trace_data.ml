@@ -85,6 +85,9 @@ let%expect_test "baseline_slope finds the previous slope for a metric the \
           ; samples = []
           ; models = []
           }
+    ; leaks = []
+    ; sizes = []
+    ; types = []
     }
   in
   print_s

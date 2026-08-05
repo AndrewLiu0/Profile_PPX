@@ -19,7 +19,17 @@
 
     The outermost call benchmarks the thunk in growing batches and prints
     ns/run; recursive calls (made while that measurement is running) run the
-    thunk plainly. *)
+    thunk plainly.
+
+    A second, whole-file pass counts record constructions: every
+    non-constant record literal [e] becomes
+    [(Runtime.Type_counts.incr ~site:"file:line:col"; e)]. The site is
+    position only — a ppx runs before the type checker, so the literal
+    has no type yet; the [type_table/] tool resolves sites to types from
+    the compiler's [.cmt] files afterwards. Constant literals are skipped
+    because the compiler allocates them statically, and a literal sitting
+    directly under a constructor is wrapped from outside the constructor,
+    because an inline-record argument must stay syntactically a literal. *)
 
 open Ppxlib
 
