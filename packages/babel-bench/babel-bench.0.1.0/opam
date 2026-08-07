@@ -46,7 +46,7 @@ available: os = "linux"
 url {
   src: "https://github.com/AndrewLiu0/Profile_PPX/archive/refs/tags/v0.1.0.tar.gz"
   checksum: [
-    "sha256=b3277ee2a32dfab22e9358f4ecdaf311306044632c411a1c6d0f0c10d576e662"
-    "sha512=32ec25da790a2de6da020d638cadd05823715dfa52bd0fd0d58d6da02471f631e7e3454693fa8c64c280245ba30a89b8898d9b8d237062e10b1f4d4d371efd84"
+    "sha256=53b8e02a9b2bded62ddb108a9fa292db539be40777d188e61d7bd69dee3ccf2a"
+    "sha512=2481648414455c1cda558a1c94133e25b02e3be6f0de7a4de522441b681787d6d7259b4b6244c0c33b654e8b8e6871add3e32befde96f1fffb0cb5043de47880"
   ]
 }
