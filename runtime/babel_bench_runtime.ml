@@ -50,8 +50,8 @@ let should_measure ~file ~function_name =
 ;;
 
 (* PROFILE_QUIET silences the per-call console report — demo.sh sets it so
-   the viewer is the only voice. The at-exit typo warning above is exempt:
-   a filter that matched nothing is an error, not chatter. *)
+   the viewer is the only voice. The at-exit typo warning above is exempt: a
+   filter that matched nothing is an error, not chatter. *)
 let quiet =
   lazy
     (match Sys.getenv_opt "PROFILE_QUIET" with
@@ -63,40 +63,70 @@ let quiet =
 let default_quota = ref Quota.default
 let set_default_quota q = default_quota := q
 
+(* The harness's own per-call cost: a do-nothing closure pushed through the
+   same [Measurement.measure] path as every profiled binding, so a shelf's
+   slope can be read against the floor below which it is all harness. The
+   [Sys.opaque_identity] around the closure stops the optimizer from
+   discovering the body is empty and timing an empty loop instead of a real
+   closure call. Forced on the first real measurement — a fully filtered run
+   never pays for it — and bounded by [Defaults.max_samples], so it costs
+   well under the quota. *)
+let harness_floor =
+  lazy
+    (let noop = Sys.opaque_identity (fun () -> ()) in
+     let floor =
+       Measurement.measure
+         ~quota:!default_quota
+         ~name:"harness floor"
+         (fun () -> ignore (Sys.opaque_identity (noop ())))
+     in
+     Trace.set_harness_floor floor;
+     if not (Lazy.force quiet)
+     then
+       Printf.eprintf
+         "[profile] harness floor: %.2fns/call (%d samples)\n%!"
+         (Measurement.ns_per_call floor)
+         (Measurement.sample_count floor);
+     floor)
+;;
+
 let bench ~file ~line ~function_name f =
   if !currently_benchmarking || not (should_measure ~file ~function_name)
   then f ()
   else (
     currently_benchmarking := true;
     (* Record counting is confined to this span too - any plain helper
-       function this call reaches, %profile'd or not, has its record
-       literals counted for as long as this flag is up. See
-       [Type_counts]'s module doc for why the gate lives there rather
-       than in the ppx. *)
+       function this call reaches, %profile'd or not, has its record literals
+       counted for as long as this flag is up. See [Type_counts]'s module doc
+       for why the gate lives there rather than in the ppx. *)
     Type_counts.set_active true;
     Fun.protect
       ~finally:(fun () ->
         currently_benchmarking := false;
         Type_counts.set_active false)
       (fun () ->
+        (* Before the snapshots below, so the floor measurement's own memory
+           churn lands in the "before" and cancels out of this call's deltas. *)
+        let (_ : Measurement.t) = Lazy.force harness_floor in
         let os_before = Os_counters.snapshot () in
         let vma_before = Vma_snapshot.snapshot () in
-        (* Bracketing the leak table around this whole call - the direct
-           run plus every batch [Measurement.measure] takes - attributes
-           what stayed outstanding to this binding rather than to the
-           program at large. Safe to snapshot here and below: no tracker is
-           active at either point, so building the (symbolicating, and
-           itself allocating) snapshot cannot pollute what it measures. *)
+        (* Bracketing the leak table around this whole call - the direct run
+           plus every batch [Measurement.measure] takes - attributes what
+           stayed outstanding to this binding rather than to the program at
+           large. Safe to snapshot here and below: no tracker is active at
+           either point, so building the (symbolicating, and itself
+           allocating) snapshot cannot pollute what it measures. *)
         let leaks_before = Memprof.Leak_report.create () in
         let result = f () in
         (* Record-construction counts bracket only the measured batches
            below - NOT the direct run above - because that is the exact
-           window the memprof stats and [sizes] observe (trackers only
-           run inside [Benchmark.analysis]'s batches). Same window, same
+           window the memprof stats and [sizes] observe (trackers only run
+           inside [Benchmark.analysis]'s tracked batch halves, and analysis
+           suspends counting for the bare halves). Same window, same
            header-free words: the per-type rows can then be read as a
            decomposition of the books beside them. The leak bracket is
-           deliberately wider (direct run included): it answers for the
-           whole call, not for the measurement. *)
+           deliberately wider (direct run included): it answers for the whole
+           call, not for the measurement. *)
         let types_before = Type_counts.create () in
         let measurement =
           Measurement.measure
@@ -118,14 +148,17 @@ let bench ~file ~line ~function_name f =
             ~current:(Memprof.Leak_report.create ())
         in
         let types =
-          Type_counts.diff ~baseline:types_before ~current:(Type_counts.create ())
+          Type_counts.diff
+            ~baseline:types_before
+            ~current:(Type_counts.create ())
         in
         Trace.record ~file ~line ~function_name ~leaks ~types measurement;
         if not (Lazy.force quiet)
         then
           Printf.eprintf
             "[profile] %s:%d %s\n\
-            \  rss %+dKiB (peak %+dKiB, anon %+dKiB, file %+dKiB, shmem %+dKiB)\n\
+            \  rss %+dKiB (peak %+dKiB, anon %+dKiB, file %+dKiB, shmem \
+             %+dKiB)\n\
             \  swap %+dKiB | page-table %+dKiB\n\
             \  faults %+d minor %+d major | ctxt switches %+d voluntary %+d \
              involuntary\n\

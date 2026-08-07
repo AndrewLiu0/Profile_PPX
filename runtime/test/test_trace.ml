@@ -403,6 +403,61 @@ let%expect_test "the previous shelf's models ride into the baseline, so the \
     |}]
 ;;
 
+let%expect_test "each shelf keeps the harness_floor of the run that \
+                 measured it: the fresh shelf its own, the baseline the \
+                 previous run's"
+  =
+  merge
+    ~previous:
+      (walls
+         [ wall
+             ~file:"demo/demo.ml"
+             [ shelf
+                 ~extra:{|"harness_floor": { "nanos": 30.0 }|}
+                 ~name:"fib"
+                 ~line:4
+                 ~nanos:100.
+                 ()
+             ]
+         ])
+    ~fresh:
+      (walls
+         [ wall
+             ~file:"demo/demo.ml"
+             [ shelf
+                 ~extra:{|"harness_floor": { "nanos": 24.8 }|}
+                 ~name:"fib"
+                 ~line:4
+                 ~nanos:25.
+                 ()
+             ]
+         ]);
+  [%expect
+    {|
+    {
+      "walls": [
+        {
+          "file": "demo/demo.ml",
+          "shelves": [
+            {
+              "harness_floor": { "nanos": 24.8 },
+              "function": "fib",
+              "line": 4,
+              "per_call": { "nanos": 25 },
+              "samples": [ { "runs": 1, "nanos": 25 } ],
+              "baseline": {
+                "per_call": { "nanos": 100 },
+                "samples": [ { "runs": 1, "nanos": 100 } ],
+                "harness_floor": { "nanos": 30.0 }
+              }
+            }
+          ]
+        }
+      ]
+    }
+    |}]
+;;
+
 let%expect_test "wall-level fields only the previous file carries survive \
                  the merge"
   =

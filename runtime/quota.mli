@@ -7,8 +7,9 @@ type t =
 
 val default : t
 
-(** [fulfilled t ~start ~num_calls] is [true] once the quota is used up (1s
-    has passed or n calls have been made) *)
+(** [fulfilled t ~start ~num_calls] is [true] once the quota is used up (the
+    span has passed or n calls have been made; {!default} is [Span] of
+    [Defaults.quota_secs]) *)
 val fulfilled : t -> start:Time_float.t -> num_calls:int -> bool
 
 (** Upper bound on total calls implied by the quota *)

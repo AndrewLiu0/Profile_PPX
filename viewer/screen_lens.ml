@@ -365,6 +365,14 @@ let view
                  Vdom.Node.span
                    ~attrs:[ Vdom.Attr.class_ "tag tag-outline" ]
                    [ Vdom.Node.text "re-benched" ])
+            ; (if Trace_data.Shelf.at_harness_floor shelf
+               then
+                 (* the nanos slope is within reach of the harness's own
+                    per-call cost — resolution, not signal *)
+                 Vdom.Node.span
+                   ~attrs:[ Vdom.Attr.class_ "tag tag-outline" ]
+                   [ Vdom.Node.text "at harness floor" ]
+               else Vdom.Node.none)
             ; Vdom.Node.div
                 ~attrs:[ Vdom.Attr.class_ "lens-meta" ]
                 [ Vdom.Node.text

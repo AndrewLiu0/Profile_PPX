@@ -236,10 +236,23 @@ let chart
         (Trace_data.Fit.coefficient fit ~predictor:"one")
         ~default:0.)
   in
-  let has_nuisance =
+  (* A nuisance model's extra terms, spelled out by name in the axis's unit —
+     the plotted line only carries the one/runs terms, so the equation must
+     say what else the fit charges (the ghost dots are its per-sample
+     predictions). *)
+  let nuisance_suffix =
     match model with
-    | None -> false
-    | Some fit -> not (List.is_empty (nuisance_terms fit))
+    | None -> ""
+    | Some fit ->
+      List.map (nuisance_terms fit) ~f:(fun (predictor, coefficient) ->
+        if Float.(coefficient < 0.)
+        then
+          sprintf
+            " - %s · %s"
+            (coefficient_str (Float.abs coefficient))
+            predictor
+        else sprintf " + %s · %s" (coefficient_str coefficient) predictor)
+      |> String.concat
   in
   let baseline_fit =
     match baseline_slope with
@@ -286,8 +299,6 @@ let chart
              (sprintf "M%g %gL%g %g" (x_px x1) (y_px y1) (x_px x2) (y_px y2))
          ])
   in
-  (* A nuisance model's chart equation ends "+ …": the plotted line only
-     carries the one/runs terms, and the card spells out the rest. *)
   let fit_equation =
     (* Same |a| >= 0.005 cutoff as the card and the printed report: an
        intercept below it is OLS rounding noise (think -1e-14), and printing
@@ -295,53 +306,55 @@ let chart
     match model_intercept with
     | None -> equation slope
     | Some intercept when Float.(Float.abs intercept < 0.005) ->
-      equation slope ^ if has_nuisance then " + …" else ""
+      equation slope ^ nuisance_suffix
     | Some intercept ->
       sprintf
         "y = %s + %s · x%s"
         (coefficient_str intercept)
         (coefficient_str slope)
-        (if has_nuisance then " + …" else "")
+        nuisance_suffix
   in
-  let slope_label =
-    match fit_line with
-    | [] -> []
-    | _ ->
-      (* The plot's top-left corner: the fit runs from the origin up and to
-         the right, and the dots hug it, so this corner never gets drawn
-         over. With a baseline on the plate each line names itself. *)
-      [ Svg.text
-          ~attrs:
-            [ Svg.x (origin_x +. 14.)
-            ; Svg.y (plot_top +. 18.)
-            ; Svg.font_size 14.
-            ; Svg.fill "var(--color-accent-800)"
-            ; Svg.attr "font-style" "italic"
-            ]
-          (match baseline_fit with
+  (* The fit equations sit under the plate, below the x-axis title, each in
+     its line's color — out of the plot area entirely, so the data never
+     shares the frame with text. With a baseline on the plate each line names
+     itself. *)
+  let equation_lines =
+    (match fit_line with
+     | [] -> []
+     | _ :: _ ->
+       [ ( "var(--color-accent-800)"
+         , match baseline_fit with
            | [] -> fit_equation
-           | _ -> "this run " ^ fit_equation)
-      ]
-  in
-  let baseline_label =
+           | _ :: _ -> "this run " ^ fit_equation )
+       ])
+    @
     match baseline_fit, baseline_slope with
     | _ :: _, Some baseline_slope ->
-      [ Svg.text
-          ~attrs:
-            [ Svg.x (origin_x +. 14.)
-            ; Svg.y (plot_top +. 36.)
-            ; Svg.font_size 14.
-            ; Svg.fill "var(--color-neutral-600)"
-            ; Svg.attr "font-style" "italic"
-            ]
-          ("baseline " ^ equation baseline_slope)
-      ]
-    | _ -> []
+      [ "var(--color-neutral-600)", "baseline " ^ equation baseline_slope ]
+    | _, _ -> []
   in
-  (* Hollow, behind the fresh dots — and wider than they are (r 6.5 vs 4.5):
+  let equation_labels =
+    List.mapi equation_lines ~f:(fun i (fill, text) ->
+      Svg.text
+        ~attrs:
+          [ Svg.x origin_x
+          ; Svg.y (372. +. (Float.of_int i *. 19.))
+          ; Svg.font_size 14.
+          ; Svg.fill fill
+          ; Svg.attr "font-style" "italic"
+          ]
+        text)
+  in
+  (* The plate grows to hold however many equation rows are present. *)
+  let svg_height =
+    match equation_lines with
+    | [] -> 350.
+    | _ :: _ -> 358. +. (19. *. Float.of_int (List.length equation_lines))
+  in
+  (* Hollow, behind the fresh dots — and wider than they are (r 4.5 vs 3):
      both runs share the deterministic batch schedule, so an unchanged metric
-     puts every baseline sample exactly under a fresh dot, and a smaller
-     ring would vanish there. At this size a coincident pair reads as a halo
+     puts every baseline sample exactly under a fresh dot, and a smaller ring
+     would vanish there. At this size a coincident pair reads as a halo
      around the solid dot: "both runs landed here". *)
   let baseline_dots =
     Svg.g
@@ -357,7 +370,7 @@ let chart
            ~attrs:
              [ Svg.fattr "cx" (x_px px)
              ; Svg.fattr "cy" (y_px py)
-             ; Svg.fattr "r" 6.5
+             ; Svg.fattr "r" 4.5
              ]
            [ Svg.node
                "title"
@@ -393,7 +406,7 @@ let chart
            ~attrs:
              [ Svg.fattr "cx" (x_px gx)
              ; Svg.fattr "cy" (y_px gy)
-             ; Svg.fattr "r" 3.5
+             ; Svg.fattr "r" 2.5
              ]
            [ Svg.node
                "title"
@@ -412,7 +425,7 @@ let chart
            ~attrs:
              [ Svg.fattr "cx" (x_px px)
              ; Svg.fattr "cy" (y_px py)
-             ; Svg.fattr "r" 4.5
+             ; Svg.fattr "r" 3.
              ]
            [ Svg.node
                "title"
@@ -425,7 +438,7 @@ let chart
   Svg.node
     "svg"
     ~attrs:
-      [ Svg.viewbox ~min_x:0. ~min_y:0. ~w:620. ~h:350.
+      [ Svg.viewbox ~min_x:0. ~min_y:0. ~w:620. ~h:svg_height
       ; Svg.attr "width" "100%"
       ; Svg.attr "style" "display:block"
       ; Svg.attr "role" "img"
@@ -442,8 +455,7 @@ let chart
      @ [ tick_labels ]
      @ baseline_fit
      @ fit_line
-     @ slope_label
-     @ baseline_label
+     @ equation_labels
      @ [ baseline_dots; ghost_dots; dots ])
 ;;
 
@@ -512,23 +524,27 @@ let slope_line ~metric slope =
    shape behind it, which is what separates "many small blocks" from "one
    enormous one" at identical totals.
 
-   Bars are plain divs scaled against the largest bucket, not SVG: the
-   chart above needs real coordinates, a bar list does not. Counts are
-   totals across the run's samples, not per call, so they are labelled
-   as blocks rather than given a per-call unit. *)
-let size_histogram ~(heap : string) (buckets : Trace_data.Size_bucket.t list) =
+   Bars are plain divs scaled against the largest bucket, not SVG: the chart
+   above needs real coordinates, a bar list does not. Counts are totals
+   across the run's samples, not per call, so they are labelled as blocks
+   rather than given a per-call unit. *)
+let size_histogram ~(heap : string) (buckets : Trace_data.Size_bucket.t list)
+  =
   let biggest =
     List.map buckets ~f:(fun (b : Trace_data.Size_bucket.t) -> b.count)
     |> List.max_elt ~compare:Int.compare
     |> Option.value ~default:1
   in
   let row (b : Trace_data.Size_bucket.t) =
-    let pct = Float.of_int b.count /. Float.of_int (Int.max 1 biggest) *. 100. in
+    let pct =
+      Float.of_int b.count /. Float.of_int (Int.max 1 biggest) *. 100.
+    in
     Vdom.Node.div
       ~attrs:
         [ Vdom.Attr.create
             "style"
-            "display:grid;grid-template-columns:104px 1fr 34px;align-items:center;gap:8px;margin-bottom:3px"
+            "display:grid;grid-template-columns:104px 1fr \
+             34px;align-items:center;gap:8px;margin-bottom:3px"
         ]
       [ Vdom.Node.div
           ~attrs:
@@ -554,7 +570,8 @@ let size_histogram ~(heap : string) (buckets : Trace_data.Size_bucket.t list) =
               []
           ]
       ; Vdom.Node.div
-          ~attrs:[ Vdom.Attr.create "style" "font-size:12px;text-align:right" ]
+          ~attrs:
+            [ Vdom.Attr.create "style" "font-size:12px;text-align:right" ]
           [ Vdom.Node.text (Int.to_string b.count) ]
       ]
   in
@@ -565,34 +582,32 @@ let size_histogram ~(heap : string) (buckets : Trace_data.Size_bucket.t list) =
               "style"
               "margin-top:14px;margin-bottom:6px;font-size:13px;color:var(--color-neutral-700)"
           ]
-        [ Vdom.Node.text (sprintf "%s allocations by size (blocks, whole run)" heap) ]
+        [ Vdom.Node.text
+            (sprintf "%s allocations by size (blocks, whole run)" heap)
+        ]
     ; Vdom.Node.div (List.map buckets ~f:row)
     ]
 ;;
 
-(* What the measured window's record constructions were made of, by
-   type - the answer no size- or backtrace-based view can give, since
-   both outlive the types they came from. Shown on the allocation books
-   (minor/major words and allocs), whose window and header-free word
-   basis it shares.
+(* What the measured window's record constructions were made of, by type -
+   the answer no size- or backtrace-based view can give, since both outlive
+   the types they came from. Shown on the allocation books (minor/major words
+   and allocs), whose window and header-free word basis it shares.
 
    One caution, reflected in the caption: the counter is heap-blind and
-   window-wide - one table for the whole window, not one per heap - so
-   its rows compare against the minor and major books TOGETHER, and
-   even that total can come up short of the rows: the optimizer
-   stack-allocates records that never escape, which the source-level
-   count sees and no heap book ever will. Rows exceeding the open book
-   mean exactly that, not a counting bug.
+   window-wide - one table for the whole window, not one per heap - so its
+   rows compare against the minor and major books TOGETHER, and even that
+   total can come up short of the rows: the optimizer stack-allocates records
+   that never escape, which the source-level count sees and no heap book ever
+   will. Rows exceeding the open book mean exactly that, not a counting bug.
 
-   The percentage is of the shelf's attributed words - a row the export
-   could not resolve (a bare site in angle brackets) has no size, prints
-   an em dash, and is excluded from the total it would distort. *)
+   The percentage is of the shelf's attributed words - a row the export could
+   not resolve (a bare site in angle brackets) has no size, prints an em
+   dash, and is excluded from the total it would distort. *)
 let types_table (types : Trace_data.Type_row.t list) =
   let attributed =
-    List.sum
-      (module Int)
-      types
-      ~f:(fun (r : Trace_data.Type_row.t) -> Option.value r.words ~default:0)
+    List.sum (module Int) types ~f:(fun (r : Trace_data.Type_row.t) ->
+      Option.value r.words ~default:0)
   in
   let rows =
     List.map types ~f:(fun (r : Trace_data.Type_row.t) ->
@@ -601,20 +616,30 @@ let types_table (types : Trace_data.Type_row.t list) =
         | None -> "—", "—"
         | Some words ->
           ( Hum.grouped_int (Float.of_int words) ^ " w"
-          , sprintf "%.1f%%" (100. *. Float.of_int words /. Float.of_int (Int.max 1 attributed)) )
+          , sprintf
+              "%.1f%%"
+              (100.
+               *. Float.of_int words
+               /. Float.of_int (Int.max 1 attributed)) )
       in
       Vdom.Node.tr
         [ Vdom.Node.td [ Vdom.Node.text r.type_name ]
         ; Vdom.Node.td
             ~attrs:
-              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+              [ Vdom.Attr.create
+                  "style"
+                  "text-align:right;color:var(--color-neutral-600)"
+              ]
             [ Vdom.Node.text (Hum.grouped_int (Float.of_int r.allocs)) ]
         ; Vdom.Node.td
             ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
             [ Vdom.Node.text words ]
         ; Vdom.Node.td
             ~attrs:
-              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+              [ Vdom.Attr.create
+                  "style"
+                  "text-align:right;color:var(--color-neutral-600)"
+              ]
             [ Vdom.Node.text share ]
         ])
   in
@@ -653,12 +678,12 @@ let types_table (types : Trace_data.Type_row.t list) =
 ;;
 
 (* The live_* books say how much a call retains; these say where it was
-   retained. Shown only on those books, since that is the question the
-   answer belongs to - on a nanos book the same list would be noise.
+   retained. Shown only on those books, since that is the question the answer
+   belongs to - on a nanos book the same list would be noise.
 
-   The site is the allocating line, which is often not the profiled
-   binding's own: walking out of the stdlib lands on whichever frame first
-   belongs to this project, so a caller's line can appear here. *)
+   The site is the allocating line, which is often not the profiled binding's
+   own: walking out of the stdlib lands on whichever frame first belongs to
+   this project, so a caller's line can appear here. *)
 let leak_table (leaks : Trace_data.Leak.t list) =
   let short site =
     (* the display form is "file:line (Some__Long__Module.fn)"; the module
@@ -673,11 +698,15 @@ let leak_table (leaks : Trace_data.Leak.t list) =
         [ Vdom.Node.td [ Vdom.Node.text (short l.site) ]
         ; Vdom.Node.td
             ~attrs:
-              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+              [ Vdom.Attr.create
+                  "style"
+                  "text-align:right;color:var(--color-neutral-600)"
+              ]
             [ Vdom.Node.text (Int.to_string l.allocs) ]
         ; Vdom.Node.td
             ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
-            [ Vdom.Node.text (Hum.grouped_int (Float.of_int l.words) ^ " w") ]
+            [ Vdom.Node.text (Hum.grouped_int (Float.of_int l.words) ^ " w")
+            ]
         ])
   in
   Vdom.Node.div
@@ -709,8 +738,8 @@ let leak_table (leaks : Trace_data.Leak.t list) =
     ]
 ;;
 
-(* The modal. [wall] provides context (the thickness scale); [shelf] is
-   the open book's own shelf, passed in rather than looked up by name so
+(* The modal. [wall] provides context (the thickness scale); [shelf] is the
+   open book's own shelf, passed in rather than looked up by name so
    duplicate function names can't resolve to the wrong one. *)
 let view
   ~(wall : Trace_data.Wall.t)
@@ -910,16 +939,38 @@ let view
                  predictor)
           ])
   in
+  (* The harness's own per-call cost in the run that measured this shelf.
+     Only the time book reads against it: the floor is a nanos slope, and a
+     reading within {!Trace_data.Shelf.floor_proximity} of it is measurement
+     resolution rather than the binding. *)
+  let harness_floor_lines =
+    match shelf.harness_floor with
+    | Some floor when String.equal id.metric "nanos" ->
+      [ Vdom.Node.div
+          [ Vdom.Node.text
+              (sprintf
+                 "harness floor %s%s"
+                 (Hum.nanos floor)
+                 (if Trace_data.Shelf.at_harness_floor shelf
+                  then " — this reading is at measurement resolution"
+                  else ""))
+          ]
+      ]
+    | Some _ | None -> []
+  in
+  (* Always named, nuisances or not: "model one + runs (BIC)" says the fit
+     considered nothing beyond batch size, which is itself the answer to
+     "what variables were in play here". *)
   let model_meta =
-    match model, model_nuisances with
-    | Some (fit : Trace_data.Fit.t), _ :: _ ->
+    match model with
+    | Some (fit : Trace_data.Fit.t) ->
       [ Vdom.Node.div
           ~attrs:[ Vdom.Attr.class_ "card-meta" ]
           [ Vdom.Node.text
               ("model " ^ String.concat ~sep:" + " fit.predictors ^ " (BIC)")
           ]
       ]
-    | _ -> []
+    | None -> []
   in
   let card =
     Vdom.Node.div
@@ -960,6 +1011,7 @@ let view
                 [ Vdom.Node.text (slope_line ~metric:id.metric value) ]
             ]
             @ model_detail_lines
+            @ harness_floor_lines
             @ [ Vdom.Node.div
                   [ Vdom.Node.text
                       (sprintf
@@ -1052,13 +1104,15 @@ let view
                   (match String.lsplit2 id.metric ~on:'_' with
                    | None -> Vdom.Node.none
                    | Some (heap, _) ->
-                     (match List.Assoc.find shelf.sizes heap ~equal:String.equal with
+                     (match
+                        List.Assoc.find shelf.sizes heap ~equal:String.equal
+                      with
                       | None | Some [] -> Vdom.Node.none
                       | Some buckets -> size_histogram ~heap buckets))
-                ; (* ...and what those allocations were made of, where
-                     the type table resolved any. Allocation books
-                     only - a minor_gcs book counts GC cycles, and a
-                     construction table under it would be noise. *)
+                ; (* ...and what those allocations were made of, where the
+                     type table resolved any. Allocation books only - a
+                     minor_gcs book counts GC cycles, and a construction
+                     table under it would be noise. *)
                   (match String.lsplit2 id.metric ~on:'_' with
                    | Some (("minor" | "major"), ("words" | "allocs"))
                      when not (List.is_empty shelf.types) ->

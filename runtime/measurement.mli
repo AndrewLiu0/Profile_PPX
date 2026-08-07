@@ -8,7 +8,11 @@ type t =
   }
 
 (** Run [f] in geometrically growing batches until [quota] is used up and
-    package the samples. *)
+    package the samples. Each batch size runs twice back to back: bare for
+    the time column (a live memprof tracker taxes every loop iteration of the
+    timed code ~20ns), then under the tracker for the memory columns. Both
+    halves spend from the one quota, so it bounds the whole measurement's
+    wall clock. *)
 val measure : ?quota:Quota.t -> name:string -> (unit -> unit) -> t
 
 val sample_count : t -> int
@@ -42,8 +46,8 @@ end
 
 (** Least-squares fit of [model], returning one coefficient per predictor, in
     predictor order. Single-predictor models use the through-the-origin
-    closed form [sum (x * y) / sum (x * x)] (the documented legacy model);
-    it never raises, but a degenerate design ([sum (x * x) = 0], e.g. every
+    closed form [sum (x * y) / sum (x * x)] (the documented legacy model); it
+    never raises, but a degenerate design ([sum (x * x) = 0], e.g. every
     sample has runs = 0) yields [nan]. Multi-predictor models solve the
     normal equations and raise when the design is singular or has fewer
     samples than predictors — callers who need totality go through
@@ -90,10 +94,10 @@ val summary : t -> (string * float) list
 (** One line per fitted slope, time first; the metric name is the unit, large
     counts get k/M/G suffixes, and metrics whose slope rounds to 0.00 are
     omitted. When a line's {!selected_models} entry carries an intercept with
-    magnitude at least 0.005, the line gains a
-    [" + <value> overhead/batch"] term ([" - "] when negative); each
-    nuisance predictor appends a terse [" (+ <value>/<predictor>)"] term.
-    The summary metrics follow, one line each:
+    magnitude at least 0.005, the line gains a [" + <value> overhead/batch"]
+    term ([" - "] when negative); each nuisance predictor appends a terse
+    [" (+ <value>/<predictor>)"] term. The summary metrics follow, one line
+    each:
     {v
      fib: 1.36us/call + 12.40ns overhead/batch (750 samples) (+ 84.00ns/minor_gc)
      fib: 4.00 minor_allocs/call

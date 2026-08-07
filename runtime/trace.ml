@@ -6,47 +6,57 @@ type entry =
   ; function_name : string
   ; measurement : Measurement.t
   ; leaks : Memprof.Leak_report.t
-    (* what this binding left outstanding, by allocating call site -
-       already narrowed to this call's window by [Babel_bench_runtime.bench] *)
+      (* what this binding left outstanding, by allocating call site -
+         already narrowed to this call's window by
+         [Babel_bench_runtime.bench] *)
   ; types : Type_counts.t
-    (* record constructions in the same window, by constructing site -
-       resolved to actual type names at export, if a table is given *)
+  (* record constructions in the same window, by constructing site - resolved
+     to actual type names at export, if a table is given *)
   }
 
 (* Prepended as measurements finish, so this holds them newest-first. *)
 let entries : entry list ref = ref []
 
 let record ~file ~line ~function_name ~leaks ~types measurement =
-  entries := { file; line; function_name; measurement; leaks; types } :: !entries
+  entries
+  := { file; line; function_name; measurement; leaks; types } :: !entries
 ;;
 
 let env_var = "PROFILE_TRACE"
 let type_table_env_var = "PROFILE_TYPE_TABLE"
 
+(* The harness's own per-call cost this run, measured once by
+   [Babel_bench_runtime.bench] pushing a do-nothing closure through the same
+   sampling path as the shelves. Exported per shelf rather than per run:
+   shelves persist across [PROFILE_ONLY] reruns, so each must carry the floor
+   of the run that measured it, not whichever run wrote the file last. *)
+let harness_floor : Measurement.t option ref = ref None
+let set_harness_floor measurement = harness_floor := Some measurement
+
 (* The trace format is published API: bump only for changes a version-1
-   reader cannot ignore (renaming or re-shaping existing fields). Adding
-   an optional field is not such a change — readers look fields up by
-   name and skip unknowns. *)
+   reader cannot ignore (renaming or re-shaping existing fields). Adding an
+   optional field is not such a change — readers look fields up by name and
+   skip unknowns. *)
 let schema_version = 1
 
-(* The site -> (type, words-per-alloc) table the type_table/ tool wrote
-   by reading the build's .cmt files. The runtime cannot build this
-   itself: the ppx that plants the counters runs before the type checker
-   (no types exist yet), and the typedtree only reaches disk after this
-   library is already compiled — so the join is deferred all the way to
-   here, the last moment before export. Absent or unreadable, sites are
-   exported unresolved rather than dropped: a table should never be able
-   to make data disappear. *)
+(* The site -> (type, words-per-alloc) table the type_table/ tool wrote by
+   reading the build's .cmt files. The runtime cannot build this itself: the
+   ppx that plants the counters runs before the type checker (no types exist
+   yet), and the typedtree only reaches disk after this library is already
+   compiled — so the join is deferred all the way to here, the last moment
+   before export. Absent or unreadable, sites are exported unresolved rather
+   than dropped: a table should never be able to make data disappear. *)
 module Type_table = struct
   module Row = struct
     type t =
       { type_name : string
-      ; words_per_alloc : int (* 0 is real: [@@unboxed] records allocate nothing *)
+      ; words_per_alloc : int
+          (* 0 is real: [@@unboxed] records allocate nothing *)
       ; immutable : bool
-        (* no mutable field anywhere in the declaration - the property
-           that lets the compiler lift a constant literal of this type
-           to static data. Defaults to [false] when a (pre-mutability)
-           table omits it: an unprovable drop must not happen. *)
+      (* no mutable field anywhere in the declaration - the property that
+         lets the compiler lift a constant literal of this type to static
+         data. Defaults to [false] when a (pre-mutability) table omits it: an
+         unprovable drop must not happen. *)
       }
   end
 
@@ -54,8 +64,8 @@ module Type_table = struct
 
   let empty : t = String.Map.empty
 
-  (* No [%message] here: this library is compiled without ppx
-     preprocessing, so errors are built with plain strings. *)
+  (* No [%message] here: this library is compiled without ppx preprocessing,
+     so errors are built with plain strings. *)
   let load ~filename : t Or_error.t =
     match
       let open Yojson.Safe.Util in
@@ -80,10 +90,10 @@ module Type_table = struct
   ;;
 end
 
-(* babel_trace.json: a wall per source file in first-measured order, a
-   shelf per profiled binding sorted by line. A binding measured more than
-   once (the profiled function re-entered from the top level) keeps only
-   its latest measurement — one shelf per binding is the contract. *)
+(* babel_trace.json: a wall per source file in first-measured order, a shelf
+   per profiled binding sorted by line. A binding measured more than once
+   (the profiled function re-entered from the top level) keeps only its
+   latest measurement — one shelf per binding is the contract. *)
 let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
   let in_order = List.rev !entries in
   let shelf_key e = e.file, e.line, e.function_name in
@@ -105,10 +115,11 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
      thing as the binding it hangs under: the site may be a line no
      [let%profile] wraps (a caller's line, reached by walking out of the
      stdlib), and one binding usually owns several. What makes the nesting
-     honest is that [Babel_bench_runtime.bench] has already narrowed each list to the
-     window of one profiled call, so every entry here was retained by this
-     shelf's binding. Position is exported in parts so a consumer can place
-     an entry by file and line without parsing the display string. *)
+     honest is that [Babel_bench_runtime.bench] has already narrowed each
+     list to the window of one profiled call, so every entry here was
+     retained by this shelf's binding. Position is exported in parts so a
+     consumer can place an entry by file and line without parsing the display
+     string. *)
   let leak_to_json (e : Memprof.Leak_report.Entry.t) =
     let position =
       match e.location with
@@ -126,11 +137,14 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
          ])
   in
   (* The size histogram is the one output that is a distribution, not a
-     scalar, so it cannot ride [per_call]: those values are fitted slopes
-     and a fit needs a single number. It travels per shelf instead,
-     summed bucket-wise across the run's samples - counts from different
-     batch sizes add, and the shape is what the chart reads. *)
-  let sizes_to_json (m : Measurement.t) ~(heap : Memprof.Stat.t -> Memprof.Stat.Counts.t) =
+     scalar, so it cannot ride [per_call]: those values are fitted slopes and
+     a fit needs a single number. It travels per shelf instead, summed
+     bucket-wise across the run's samples - counts from different batch sizes
+     add, and the shape is what the chart reads. *)
+  let sizes_to_json
+    (m : Measurement.t)
+    ~(heap : Memprof.Stat.t -> Memprof.Stat.Counts.t)
+    =
     let total =
       Array.fold
         m.samples
@@ -144,38 +158,39 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
          `Assoc [ "bucket", `String label; "count", `Int count ]))
   in
   (* What this window's record constructions were made of, per TYPE - the
-     site counters joined against the .cmt-derived table and summed by
-     the type they resolve to. A site the table does not know stays its
-     own row, displayed as the bare site in angle brackets with [words]
-     null: the count is still real, only its identity is missing (stale
-     table, or a build whose .cmt was never read). Word totals are exact,
-     not sampled - count × compile-time size - but they are the window's
-     GROSS construction total (every run [Babel_bench_runtime.bench] made), the same
-     basis as [sizes], and an upper bound where the optimizer lifted a
-     construction the ppx's constant test could not see. *)
+     site counters joined against the .cmt-derived table and summed by the
+     type they resolve to. A site the table does not know stays its own row,
+     displayed as the bare site in angle brackets with [words] null: the
+     count is still real, only its identity is missing (stale table, or a
+     build whose .cmt was never read). Word totals are exact, not sampled -
+     count × compile-time size - but they are the window's GROSS construction
+     total (every run [Babel_bench_runtime.bench] made), the same basis as
+     [sizes], and an upper bound where the optimizer lifted a construction
+     the ppx's constant test could not see. *)
   let types_to_json (counts : Type_counts.t) =
     let rows =
       (* A site the ppx tagged as a constant literal is dropped once the
-         table proves its type immutable: the compiler lifted that block
-         to static data and no construction happens at run time. A
+         table proves its type immutable: the compiler lifted that block to
+         static data and no construction happens at run time. A
          constant-looking site of a MUTABLE type allocates fresh every
-         evaluation and stays. Unresolved constant sites also stay -
-         a drop needs proof, and over-reporting is the safe direction. *)
+         evaluation and stays. Unresolved constant sites also stay - a drop
+         needs proof, and over-reporting is the safe direction. *)
       List.filter counts ~f:(fun (e : Type_counts.Entry.t) ->
         match e.constant, Map.find type_table e.site with
         | true, Some { Type_table.Row.immutable; _ } -> not immutable
         | true, None | false, _ -> true)
       |> List.map ~f:(fun (e : Type_counts.Entry.t) ->
         match Map.find type_table e.site with
-        | Some { Type_table.Row.type_name; words_per_alloc; immutable = _ } ->
+        | Some { Type_table.Row.type_name; words_per_alloc; immutable = _ }
+          ->
           type_name, (e.count, Some (e.count * words_per_alloc))
         | None -> "<" ^ e.site ^ ">", (e.count, None))
       |> String.Map.of_alist_multi
       |> Map.to_alist
       |> List.map ~f:(fun (type_name, occurrences) ->
         (* several sites, one type: sum them - per-type is the report.
-           Unresolved keys are unique (each is its own site), so their
-           lists are singletons and the fold is a no-op for them. *)
+           Unresolved keys are unique (each is its own site), so their lists
+           are singletons and the fold is a no-op for them. *)
         let allocs = List.sum (module Int) occurrences ~f:fst in
         let words =
           List.fold occurrences ~init:(Some 0) ~f:(fun acc (_, words) ->
@@ -184,8 +199,8 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
         type_name, allocs, words)
     in
     let sorted =
-      (* fattest first, like every other list in the export; rows whose
-         size the table could not supply sort by allocs, after the rest *)
+      (* fattest first, like every other list in the export; rows whose size
+         the table could not supply sort by allocs, after the rest *)
       List.sort rows ~compare:(fun (_, allocs, words) (_, allocs', words') ->
         match words, words' with
         | Some w, Some w' ->
@@ -202,27 +217,39 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
            [ "type", `String type_name
            ; "allocs", `Int allocs
            ; ( "words"
-             , match words with
-               | Some words -> `Int words
-               | None -> `Null )
+             , match words with Some words -> `Int words | None -> `Null )
            ]))
+  in
+  (* Shared by every shelf this run wrote — they were all measured under the
+     one floor. Omitted when no floor was measured (nothing benched) or its
+     fit came out non-finite: JSON cannot carry a NaN, and a floor that
+     fitted to one is no floor. *)
+  let harness_floor_field =
+    match !harness_floor with
+    | None -> []
+    | Some floor ->
+      let nanos = Measurement.ns_per_call floor in
+      if Float.is_finite nanos
+      then [ "harness_floor", `Assoc [ "nanos", `Float nanos ] ]
+      else []
   in
   let shelf_to_json e =
     `Assoc
-      [ "function", `String e.function_name
-      ; "line", `Int e.line
-      ; "per_call", Measurement.per_call_to_yojson e.measurement
-      ; "models", Measurement.models_to_yojson e.measurement
-      ; "summary", Measurement.summary_to_yojson e.measurement
-      ; "samples", Measurement.samples_to_yojson e.measurement
-      ; "leaks", `List (List.map e.leaks ~f:leak_to_json)
-      ; ( "sizes"
-        , `Assoc
-            [ "minor", sizes_to_json e.measurement ~heap:(fun s -> s.minor)
-            ; "major", sizes_to_json e.measurement ~heap:(fun s -> s.major)
-            ] )
-      ; "types", types_to_json e.types
-      ]
+      ([ "function", `String e.function_name
+       ; "line", `Int e.line
+       ; "per_call", Measurement.per_call_to_yojson e.measurement
+       ; "models", Measurement.models_to_yojson e.measurement
+       ; "summary", Measurement.summary_to_yojson e.measurement
+       ; "samples", Measurement.samples_to_yojson e.measurement
+       ; "leaks", `List (List.map e.leaks ~f:leak_to_json)
+       ; ( "sizes"
+         , `Assoc
+             [ "minor", sizes_to_json e.measurement ~heap:(fun s -> s.minor)
+             ; "major", sizes_to_json e.measurement ~heap:(fun s -> s.major)
+             ] )
+       ; "types", types_to_json e.types
+       ]
+       @ harness_floor_field)
   in
   let wall_to_json file =
     let shelves =
@@ -320,20 +347,24 @@ let pair_with_previous ~previous_shelves ~fresh_shelves =
 ;;
 
 (* The baseline holds the previous [per_call] + [samples] (the fitted slopes
-   and the scatter behind them) — plus [models] when the previous run wrote
-   it, so the viewer can score the old fit the same way it scores the new
-   one. A previous shelf's own [baseline] is dropped — one baseline deep,
-   last run only. *)
+   and the scatter behind them) — plus [models] and [harness_floor] when the
+   previous run wrote them, so the viewer can score the old fit the same way
+   it scores the new one and read the old slope against the floor of the run
+   that measured it. A previous shelf's own [baseline] is dropped — one
+   baseline deep, last run only. *)
 let with_baseline ~previous fresh_shelf =
+  let optional_field name =
+    match member name previous with
+    | Some value -> [ name, value ]
+    | None -> []
+  in
   let baseline =
     `Assoc
       ([ "per_call", member_exn "per_call" previous
        ; "samples", member_exn "samples" previous
        ]
-       @
-       match member "models" previous with
-       | Some models -> [ "models", models ]
-       | None -> [])
+       @ optional_field "models"
+       @ optional_field "harness_floor")
   in
   match fresh_shelf with
   | `Assoc fields ->
@@ -394,26 +425,31 @@ let merge ~previous ~fresh =
     @ List.filter fresh_walls ~f:(fun fresh_wall ->
       Option.is_none (find_wall previous_walls (wall_file fresh_wall)))
   in
-  (* Top level mirrors the wall merge: this writer's fields win
-     ([version], [walls]), and fields only the previous file carries —
-     written by another runtime version — ride along. *)
+  (* Top level mirrors the wall merge: this writer's fields win ([version],
+     [walls]), and fields only the previous file carries — written by another
+     runtime version — ride along. *)
   match fresh, previous with
   | `Assoc fresh_fields, `Assoc previous_fields ->
     let merged_fields =
       List.map fresh_fields ~f:(fun (name, v) ->
-        if String.equal name "walls" then name, `List merged_walls else name, v)
+        if String.equal name "walls"
+        then name, `List merged_walls
+        else name, v)
     in
-    let fresh_has name = List.Assoc.mem fresh_fields name ~equal:String.equal in
+    let fresh_has name =
+      List.Assoc.mem fresh_fields name ~equal:String.equal
+    in
     `Assoc
       (merged_fields
-       @ List.filter previous_fields ~f:(fun (name, _) -> not (fresh_has name)))
+       @ List.filter previous_fields ~f:(fun (name, _) ->
+         not (fresh_has name)))
   | other, _ -> other
 ;;
 
-(* A missing table is the normal case (the tool is an extra, manual
-   step); a table that is present but unusable gets one stderr line and
-   the export proceeds unresolved - at_exit is no place to crash, and
-   the counts are real either way. *)
+(* A missing table is the normal case (the tool is an extra, manual step); a
+   table that is present but unusable gets one stderr line and the export
+   proceeds unresolved - at_exit is no place to crash, and the counts are
+   real either way. *)
 let save ~filename =
   let type_table =
     match Sys.getenv type_table_env_var with

@@ -277,11 +277,12 @@ let%expect_test "the report carries overhead and nuisance terms" =
     |}]
 ;;
 
-let%expect_test "negative coefficients scale their unit and carry their sign" =
+let%expect_test "negative coefficients scale their unit and carry their sign"
+  =
   (* Negative intercepts are routine (the intercept is free to undercut the
      runs = 0 batch); a -2ms one must print as "- 2.00ms", scaled like its
-     positive twin — never unscaled as "+ -2000000.00ns". Same for a
-     negative nuisance coefficient. *)
+     positive twin — never unscaled as "+ -2000000.00ns". Same for a negative
+     nuisance coefficient. *)
   let negative_overhead =
     measurement [ 0, -2_000_000, 0; 1, -1_995_000, 0; 2, -1_990_000, 0 ]
   in
@@ -302,7 +303,8 @@ let%expect_test "negative coefficients scale their unit and carry their sign" =
       ]
   in
   print_endline (Measurement.to_string_hum negative_nuisance);
-  [%expect {|
+  [%expect
+    {|
     test: 5.00us/call - 2.00ms overhead/batch (3 samples)
     test: 0.00 peak_heap_words
     test: 2.00ns/call + 3.00ns overhead/batch (10 samples) (- 50.00ns/minor_gc)

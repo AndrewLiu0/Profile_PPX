@@ -1,9 +1,9 @@
 module Stat : sig
   module Counts : sig
     (** Allocation-size histogram: how many blocks fell in each size band,
-        the one profiler output that is a distribution rather than a
-        scalar - which is why it has no place in {!metrics} and travels its
-        own way to the export.
+        the one profiler output that is a distribution rather than a scalar -
+        which is why it has no place in {!metrics} and travels its own way to
+        the export.
 
         The representation stays opaque (log2-bucketed today, could be a
         hashtable later). [to_buckets] does not change that: bucket labels
@@ -14,12 +14,12 @@ module Stat : sig
 
       val zero : unit -> t
 
-      val merge : t -> t -> t
       (** Bucket-wise sum, for totalling a run's samples into one
           distribution. *)
+      val merge : t -> t -> t
 
-      val to_buckets : t -> (string * int) list
       (** Non-empty buckets as [(label, count)], smallest first. *)
+      val to_buckets : t -> (string * int) list
 
       val to_string : t -> string
     end
@@ -94,8 +94,8 @@ val start_gc_tracker : unit -> t
 val stop_gc_tracker : t -> Stat.t
 
 (** A call site's source position in parts. Exposed so consumers can group
-    leak entries by file or line without parsing {!Leak_report.Entry.call_site}
-    back apart. *)
+    leak entries by file or line without parsing
+    {!Leak_report.Entry.call_site} back apart. *)
 module Site_location : sig
   type t =
     { file : string
@@ -107,11 +107,11 @@ end
 module Leak_report : sig
   module Entry : sig
     type t =
-      { call_site : string (** already symbolicated, e.g. ["demo/demo.ml:50 (Foo.bar)"] *)
+      { call_site : string
+      (** already symbolicated, e.g. ["demo/demo.ml:50 (Foo.bar)"] *)
       ; location : Site_location.t option
-        (** the same position in parts; [None] only when the site could not
-            be symbolicated, which [call_site] renders as
-            ["<unknown location>"] *)
+      (** the same position in parts; [None] only when the site could not be
+          symbolicated, which [call_site] renders as ["<unknown location>"] *)
       ; outstanding_allocs : int
       ; outstanding_words : int
       }
@@ -122,7 +122,6 @@ module Leak_report : sig
   (** Snapshots the current whole-program leak table. *)
   val create : unit -> t
 
-  val diff : baseline:t -> current:t -> t
   (** What happened between two {!create} snapshots, keeping only call sites
       that grew. Every change to the underlying table happens inside a
       {!start_gc_tracker}/{!stop_gc_tracker} bracket, so bracketing a pair of
@@ -131,7 +130,8 @@ module Leak_report : sig
 
       Sites that shrank are dropped, not reported negative: a decrease means
       this window collected blocks an earlier one allocated. *)
+  val diff : baseline:t -> current:t -> t
 
-  val to_string : t -> string
   (** One line per entry, in the order [create] returned them. *)
+  val to_string : t -> string
 end

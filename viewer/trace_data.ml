@@ -71,6 +71,9 @@ module Baseline = struct
     { per_call : (string * float) list
     ; samples : Sample.t list
     ; models : (string * Fit.t) list
+    ; harness_floor : float option
+    (* the harness's per-call nanos in the run that measured this baseline —
+       the old slope reads against its own run's floor *)
     }
   [@@deriving sexp_of]
 
@@ -85,7 +88,8 @@ end
    [live_words] book says how much a call retains, these say where. *)
 module Leak = struct
   type t =
-    { site : string (* display form, e.g. "demo/demo.ml:42 (Demo.log_event)" *)
+    { site : string
+        (* display form, e.g. "demo/demo.ml:42 (Demo.log_event)" *)
     ; file : string option
     ; line : int option
     ; allocs : int
@@ -94,9 +98,9 @@ module Leak = struct
   [@@deriving sexp_of]
 end
 
-(* One band of the allocation-size histogram. Unlike every other figure on
-   a shelf this is a distribution rather than a scalar, which is why it is
-   not a metric (and so cannot be a book — a book is one number). *)
+(* One band of the allocation-size histogram. Unlike every other figure on a
+   shelf this is a distribution rather than a scalar, which is why it is not
+   a metric (and so cannot be a book — a book is one number). *)
 module Size_bucket = struct
   type t =
     { bucket : string (* opaque label, e.g. "2-2w", "8193-16384w" *)
@@ -107,12 +111,12 @@ end
 
 (* One row of the per-type breakdown: what the measured window's record
    constructions were made of, resolved from the build's typedtree and
-   already summed per type by the export. Same window and same
-   header-free words as the size histogram, so rows decompose the
-   allocation books beside them. A distribution again, not a metric.
-   [words] is [None] when the export had no table row for the site — the
-   count is real, only its size and identity are missing, and
-   [type_name] then shows the bare site in angle brackets. *)
+   already summed per type by the export. Same window and same header-free
+   words as the size histogram, so rows decompose the allocation books beside
+   them. A distribution again, not a metric. [words] is [None] when the
+   export had no table row for the site — the count is real, only its size
+   and identity are missing, and [type_name] then shows the bare site in
+   angle brackets. *)
 module Type_row = struct
   type t =
     { type_name : string (* display form, e.g. "Demo.point" *)
@@ -127,14 +131,17 @@ module Shelf = struct
     { function_name : string
     ; line : int
     ; per_call : (string * float) list (* export order: nanos first *)
+    ; harness_floor : float option
+        (* the harness's own per-call nanos in the run that measured this
+           shelf — the floor below which the nanos slope is all harness *)
     ; models : (string * Fit.t) list (* the fit behind each per_call slope *)
     ; summary : (string * float) list (* the metrics no regression fits *)
     ; samples : Sample.t list
     ; baseline : Baseline.t option (* the run before, when re-measured *)
     ; leaks : Leak.t list (* biggest first *)
     ; sizes : (string * Size_bucket.t list) list
-      (* heap name -> buckets, smallest first; heap names are data, like
-         metric names, so a third heap would need no change here *)
+        (* heap name -> buckets, smallest first; heap names are data, like
+           metric names, so a third heap would need no change here *)
     ; types : Type_row.t list (* fattest first, unresolved rows last *)
     }
   [@@deriving sexp_of]
@@ -150,6 +157,22 @@ module Shelf = struct
   let baseline_slope t ~metric =
     Option.bind t.baseline ~f:(fun (b : Baseline.t) ->
       List.Assoc.find b.per_call metric ~equal:String.equal)
+  ;;
+
+  (* Within this factor of the harness's own per-call cost, a nanos slope is
+     measurement resolution, not the binding — what the screens tag "at
+     harness floor". False when the trace carries no floor: an old trace
+     can't be accused of anything. *)
+  let floor_proximity = 2.
+
+  let at_harness_floor t =
+    match
+      Option.both
+        t.harness_floor
+        (List.Assoc.find t.per_call "nanos" ~equal:String.equal)
+    with
+    | None -> false
+    | Some (floor, nanos) -> Float.(nanos <= floor_proximity *. floor)
   ;;
 end
 
@@ -225,6 +248,14 @@ let parse_exn json_text =
         Option.map (fit_or_none v) ~f:(fun fit -> name, fit))
     | _ -> []
   in
+  (* [None] unless the writing runtime measured a floor — absent in traces
+     from before it existed, and anything malformed reads as absent rather
+     than failing the trace. *)
+  let harness_floor_or_none j =
+    match member "harness_floor" j with
+    | `Assoc _ as floor -> number (member "nanos" floor)
+    | _ -> None
+  in
   let shelf j =
     { Shelf.function_name = member "function" j |> to_string
     ; line = member "line" j |> to_int
@@ -233,6 +264,7 @@ let parse_exn json_text =
         |> to_assoc
         |> List.filter_map ~f:(fun (name, v) ->
           Option.map (number v) ~f:(fun v -> name, v))
+    ; harness_floor = harness_floor_or_none j
     ; models =
         (* absent in traces written before model selection existed *)
         models_or_empty (member "models" j)
@@ -249,6 +281,7 @@ let parse_exn json_text =
              { Baseline.per_call = metrics_or_empty (member "per_call" b)
              ; samples = samples_or_empty (member "samples" b)
              ; models = models_or_empty (member "models" b)
+             ; harness_floor = harness_floor_or_none b
              })
     ; leaks =
         (* absent in traces written before per-shelf leaks existed *)
@@ -258,16 +291,13 @@ let parse_exn json_text =
            to_list l
            |> List.map ~f:(fun e ->
              let str name =
-               match member name e with
-               | `String s -> Some s
-               | _ -> None
+               match member name e with `String s -> Some s | _ -> None
              in
-             { Leak.site = Option.value (str "site") ~default:"<unknown location>"
+             { Leak.site =
+                 Option.value (str "site") ~default:"<unknown location>"
              ; file = str "file"
              ; line =
-                 (match member "line" e with
-                  | `Int i -> Some i
-                  | _ -> None)
+                 (match member "line" e with `Int i -> Some i | _ -> None)
              ; allocs = member "allocs" e |> to_int
              ; words = member "words" e |> to_int
              }))

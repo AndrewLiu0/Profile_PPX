@@ -31,6 +31,24 @@ let[@inline never] [@specialise never] [@local never] sample_thunk
   done
 ;;
 
+(* Each batch size is run twice back to back — once bare for the time column,
+   once under the memprof tracker for the memory columns — rather than once
+   with both: a live tracker (sampling_rate 1.0) taxes the timed loop ~20ns
+   on EVERY iteration, safepoint polls included, so even allocation-free code
+   pays an order of magnitude more than the ~1ns costs the slopes exist to
+   resolve. Row [i]'s memory numbers come from the same [runs] as its nanos,
+   so the fits' pairing against the [runs] predictor is unchanged. The one
+   approximation: GC-count nuisance columns describe the tracked half, which
+   allocates slightly more (the tracker's own callbacks) than the bare half
+   the time came from.
+
+   The halves are interleaved rather than sequenced as two whole passes, and
+   that is what keeps the quota in charge of wall clock: sequenced, a cheap
+   thunk's bare pass books [max_samples] batches' worth of calls in
+   milliseconds and the tracked replay then costs an unbounded multiple of
+   the quota; interleaved, the tracked halves spend from the same quota the
+   schedule grows under. [total_runs] counts each size once — a [Num_calls]
+   quota schedules that many calls, each made twice. *)
 let analysis ?(quota = Quota.default) to_evaluate =
   let results =
     Array.init Defaults.max_samples ~f:(fun _ -> Sample_structure.create ())
@@ -40,6 +58,11 @@ let analysis ?(quota = Quota.default) to_evaluate =
   let total_runs = ref 0 in
   let start_of_benchmarking = Time_float.now () in
   let quota_max_count = Quota.max_count quota in
+  (* Record counting is suspended for the bare half and restored (not blindly
+     re-enabled: the harness-floor measurement runs outside [bench]'s window)
+     for the tracked half, so counts keep covering exactly the batches the
+     memory books observe. *)
+  let counting_records = Type_counts.is_active () in
   while
     (not
        (Quota.fulfilled
@@ -49,20 +72,21 @@ let analysis ?(quota = Quota.default) to_evaluate =
     && !index < Defaults.max_samples
   do
     let current_runs = !batch in
-    let start_memory_prof = Memprof.start_gc_tracker () in
+    Type_counts.set_active false;
     let start_time = Time_float.now () in
     sample_thunk ~thunk:to_evaluate ~runs:current_runs;
     let end_time = Time_float.now () in
-    let final_memeory_prof_stats =
-      Memprof.stop_gc_tracker start_memory_prof
-    in
+    Type_counts.set_active counting_records;
+    let tracker = Memprof.start_gc_tracker () in
+    sample_thunk ~thunk:to_evaluate ~runs:current_runs;
+    let memprof_stats = Memprof.stop_gc_tracker tracker in
     let elapsed_time = Time_float.diff end_time start_time in
     let elapsed_nanos =
       Int63.of_float (Time_float.Span.to_ns elapsed_time)
     in
     results.(!index).runs <- current_runs;
     results.(!index).nanos <- elapsed_nanos;
-    results.(!index).memprof_stats <- final_memeory_prof_stats;
+    results.(!index).memprof_stats <- memprof_stats;
     index := !index + 1;
     total_runs := !total_runs + current_runs;
     (* Grow the batch geometrically, but by at least one call, so samples

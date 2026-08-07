@@ -32,7 +32,8 @@ let%expect_test "a shelf without baseline parses to None (traces from \
           (per_call (
             (nanos       1960)
             (minor_words 12.04)))
-          (models ())
+          (harness_floor ())
+          (models        ())
           (summary ((peak_heap_words 2611200)))
           (samples (((runs 3) (metrics ((nanos 6198))))))
           (baseline ())
@@ -62,13 +63,15 @@ let%expect_test "a merged shelf carries its previous per_call and samples" =
           (function_name fib)
           (line          4)
           (per_call ((nanos 490)))
-          (models  ())
-          (summary ())
+          (harness_floor ())
+          (models        ())
+          (summary       ())
           (samples (((runs 3) (metrics ((nanos 1470))))))
           (baseline ((
             (per_call ((nanos 1960)))
             (samples (((runs 3) (metrics ((nanos 6198))))))
-            (models ()))))
+            (models        ())
+            (harness_floor ()))))
           (leaks ())
           (sizes ())
           (types ()))))))))
@@ -82,6 +85,7 @@ let%expect_test "baseline_slope finds the previous slope for a metric the \
     { Trace_data.Shelf.function_name = "fib"
     ; line = 4
     ; per_call = [ "nanos", 490. ]
+    ; harness_floor = None
     ; models = []
     ; summary = []
     ; samples = []
@@ -90,6 +94,7 @@ let%expect_test "baseline_slope finds the previous slope for a metric the \
           { Trace_data.Baseline.per_call = [ "nanos", 1960. ]
           ; samples = []
           ; models = []
+          ; harness_floor = None
           }
     ; leaks = []
     ; sizes = []
@@ -116,6 +121,69 @@ let%expect_test "baseline_slope finds the previous slope for a metric the \
     |}]
 ;;
 
+let%expect_test "harness_floor parses from shelf and baseline; \
+                 at_harness_floor fires only within proximity of the floor"
+  =
+  parse
+    {|{ "walls": [
+         { "file": "demo/demo.ml",
+           "shelves": [
+             { "function": "literally_just_adding", "line": 22,
+               "per_call": { "nanos": 26.1 },
+               "harness_floor": { "nanos": 24.8 },
+               "samples": [],
+               "baseline":
+                 { "per_call": { "nanos": 30.0 },
+                   "harness_floor": { "nanos": 31.5 } } } ] } ] }|};
+  [%expect
+    {|
+    ((
+      walls ((
+        (file demo/demo.ml)
+        (shelves ((
+          (function_name literally_just_adding)
+          (line          22)
+          (per_call ((nanos 26.1)))
+          (harness_floor (24.8))
+          (models  ())
+          (summary ())
+          (samples ())
+          (baseline ((
+            (per_call ((nanos 30)))
+            (samples ())
+            (models  ())
+            (harness_floor (31.5)))))
+          (leaks ())
+          (sizes ())
+          (types ()))))))))
+    |}];
+  let shelf floor nanos =
+    { Trace_data.Shelf.function_name = "f"
+    ; line = 1
+    ; per_call = [ "nanos", nanos ]
+    ; harness_floor = floor
+    ; models = []
+    ; summary = []
+    ; samples = []
+    ; baseline = None
+    ; leaks = []
+    ; sizes = []
+    ; types = []
+    }
+  in
+  (* within 2x the floor: harness; well above it: signal; no floor in the
+     trace: never accused *)
+  List.iter
+    [ shelf (Some 24.8) 26.1; shelf (Some 24.8) 1960.; shelf None 26.1 ]
+    ~f:(fun s ->
+      print_s [%sexp (Trace_data.Shelf.at_harness_floor s : bool)]);
+  [%expect {|
+    true
+    false
+    false
+    |}]
+;;
+
 let%expect_test "a hand-merged baseline may omit samples or per_call; both \
                  read as empty rather than failing the whole trace"
   =
@@ -136,13 +204,15 @@ let%expect_test "a hand-merged baseline may omit samples or per_call; both \
           (function_name fib)
           (line          4)
           (per_call ((nanos 490)))
-          (models  ())
-          (summary ())
-          (samples ())
+          (harness_floor ())
+          (models        ())
+          (summary       ())
+          (samples       ())
           (baseline ((
             (per_call ((nanos 1960)))
-            (samples ())
-            (models  ()))))
+            (samples       ())
+            (models        ())
+            (harness_floor ()))))
           (leaks ())
           (sizes ())
           (types ()))))))))

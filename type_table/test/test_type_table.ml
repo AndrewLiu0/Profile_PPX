@@ -1,10 +1,10 @@
 open! Core
 
-(* The naming helpers are where the .cmt reader has been bitten twice
-   already (a single '_' inside a module name defeating a rindex hunt;
-   dune's executable wrapper leaking into display names), so they get
-   the direct tests. The filesystem/typedtree halves are exercised end
-   to end by the demo run instead - they need a real build tree. *)
+(* The naming helpers are where the .cmt reader has been bitten twice already
+   (a single '_' inside a module name defeating a rindex hunt; dune's
+   executable wrapper leaking into display names), so they get the direct
+   tests. The filesystem/typedtree halves are exercised end to end by the
+   demo run instead - they need a real build tree. *)
 
 let%expect_test "display_unit_name undoes dune's mangling" =
   List.iter
@@ -30,7 +30,8 @@ let%expect_test "display_unit_name undoes dune's mangling" =
 
 let%expect_test "normalize_path_name canonicalizes cross-unit access paths" =
   List.iter
-    [ "Dune__exe.A.point" (* exe wrapper: dropped, matches unit A's own rows *)
+    [ "Dune__exe.A.point"
+      (* exe wrapper: dropped, matches unit A's own rows *)
     ; "Runtime__Sample_structure.t" (* mangled lib head: dotted *)
     ; "Mylib.A.point" (* already canonical *)
     ; "Sample_structure.t" (* unmangled alias head: untouched *)

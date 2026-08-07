@@ -1,12 +1,11 @@
-(* See the .mli for the architecture. Plain OCaml (no Core, no ppx),
-   like the runtime library: this tool leans only on compiler-libs and
-   yojson. *)
+(* See the .mli for the architecture. Plain OCaml (no Core, no ppx), like the
+   runtime library: this tool leans only on compiler-libs and yojson. *)
 
 (* ——— name helpers (pure, tested in ../test) ——— *)
 
-(* Split on the two-character "__" separator; "a__b__c" -> [a; b; c].
-   A lone '_' is an ordinary character - "sample_structure" stays
-   whole - which is exactly why this cannot be a String.rindex hunt. *)
+(* Split on the two-character "__" separator; "a__b__c" -> [a; b; c]. A lone
+   '_' is an ordinary character - "sample_structure" stays whole - which is
+   exactly why this cannot be a String.rindex hunt. *)
 let split_on_double_underscore s =
   let n = String.length s in
   let rec go start i acc =
@@ -25,8 +24,8 @@ let display_unit_name base =
     |> List.filter (fun segment -> String.length segment > 0)
   in
   let segments =
-    (* dune's executable wrapper is namespacing noise; a library's
-       wrapper module ("runtime__") is a real module and stays *)
+    (* dune's executable wrapper is namespacing noise; a library's wrapper
+       module ("runtime__") is a real module and stays *)
     match segments with
     | "dune" :: "exe" :: (_ :: _ as rest) -> rest
     | segments -> segments
@@ -40,7 +39,8 @@ let normalize_path_name name =
   let head, dotted_rest =
     match String.index_opt name '.' with
     | None -> name, ""
-    | Some i -> String.sub name 0 i, String.sub name i (String.length name - i)
+    | Some i ->
+      String.sub name 0 i, String.sub name i (String.length name - i)
   in
   match String.equal head "Dune__exe", split_on_double_underscore head with
   | true, _ when String.length dotted_rest > 0 ->
@@ -54,20 +54,22 @@ let normalize_path_name name =
 
 (* ——— what one construction is worth ——— *)
 
-let words_of_representation ~fields (representation : Types.record_representation)
+let words_of_representation
+  ~fields
+  (representation : Types.record_representation)
   =
   match representation with
   | Record_unboxed -> 0
   | Record_inlined (_, _, Variant_unboxed) ->
-    (* [@@unboxed] single-constructor variant: the constructor is
-       erased, the "block" is the bare field - nothing is allocated *)
+    (* [@@unboxed] single-constructor variant: the constructor is erased, the
+       "block" is the bare field - nothing is allocated *)
     0
   (* Deliberate wildcard on a variant: [record_representation] belongs to
-     compiler-libs and gains/renames constructors between +ox snapshots
-     (CI's switch and the dev boxes resolve the same "5.2.0+ox" to
-     different revisions). Every representation that isn't one of the two
-     unboxed cases above is a block that costs its fields, so the
-     wildcard is the portable spelling of "boxed". *)
+     compiler-libs and gains/renames constructors between +ox snapshots (CI's
+     switch and the dev boxes resolve the same "5.2.0+ox" to different
+     revisions). Every representation that isn't one of the two unboxed cases
+     above is a block that costs its fields, so the wildcard is the portable
+     spelling of "boxed". *)
   | _ -> fields
 ;;
 
@@ -80,9 +82,7 @@ let loc_key (loc : Location.t) =
 ;;
 
 let is_immutable_label_declaration (ld : Typedtree.label_declaration) =
-  match ld.ld_mutable with
-  | Immutable -> true
-  | Mutable _ -> false
+  match ld.ld_mutable with Immutable -> true | Mutable _ -> false
 ;;
 
 (* ——— pass 1: record declarations, keyed by first label's location ——— *)
@@ -98,15 +98,21 @@ end
    [Tast_iterator], because the path is the point: a type declared in
    [module M1] must display as "Unit.M1.s" no matter which scope later
    constructs it. Functors and constrained modules are walked through;
-   [include]d structures are not descended into (their declarations fall
-   back to access-path naming - a residual wart, not a crash). *)
+   [include]d structures are not descended into (their declarations fall back
+   to access-path naming - a residual wart, not a crash). *)
 let declarations_of_structure
   ~unit_name
   ~(register : key:string -> Declaration.t -> unit)
   (structure : Typedtree.structure)
   =
-  let qualified prefix name = String.concat "." (unit_name :: List.rev (name :: prefix)) in
-  let register_labels prefix ~type_name (labels : Typedtree.label_declaration list) =
+  let qualified prefix name =
+    String.concat "." (unit_name :: List.rev (name :: prefix))
+  in
+  let register_labels
+    prefix
+    ~type_name
+    (labels : Typedtree.label_declaration list)
+    =
     match labels with
     | [] -> ()
     | first :: _ ->
@@ -121,8 +127,8 @@ let declarations_of_structure
     | Ttype_record labels ->
       register_labels prefix ~type_name:d.typ_name.txt labels
     | Ttype_variant constructors ->
-      (* inline records: one pseudo-declaration per constructor,
-         displayed "type.Constructor" *)
+      (* inline records: one pseudo-declaration per constructor, displayed
+         "type.Constructor" *)
       List.iter
         (fun (c : Typedtree.constructor_declaration) ->
           match c.cd_args with
@@ -137,15 +143,14 @@ let declarations_of_structure
   in
   let rec structure_item prefix (item : Typedtree.structure_item) =
     match item.str_desc with
-    | Tstr_type (_, declarations) -> List.iter (declaration prefix) declarations
+    | Tstr_type (_, declarations) ->
+      List.iter (declaration prefix) declarations
     | Tstr_module binding -> module_binding prefix binding
     | Tstr_recmodule bindings -> List.iter (module_binding prefix) bindings
     | _ -> ()
   and module_binding prefix (binding : Typedtree.module_binding) =
     let name =
-      match binding.mb_name.txt with
-      | Some name -> name
-      | None -> "_"
+      match binding.mb_name.txt with Some name -> name | None -> "_"
     in
     module_expr (name :: prefix) binding.mb_expr
   and module_expr prefix (me : Typedtree.module_expr) =
@@ -171,8 +176,8 @@ module Construction = struct
 end
 
 (* The fallback name, for types declared outside the scanned tree: the
-   checker's access path, unit-qualified when the path is local (its
-   head identifier is not a compilation unit), normalized when global. *)
+   checker's access path, unit-qualified when the path is local (its head
+   identifier is not a compilation unit), normalized when global. *)
 let fallback_name ~unit_name (label : Types.label_description) =
   match Types.get_desc label.lbl_res with
   | Tconstr (path, _, _) ->
@@ -195,9 +200,7 @@ let constructions_of_structure
        let immutable =
          Array.for_all
            (fun ((l : Types.label_description), _) ->
-             match l.lbl_mut with
-             | Immutable -> true
-             | Mutable _ -> false)
+             match l.lbl_mut with Immutable -> true | Mutable _ -> false)
            fields
        in
        record
@@ -226,7 +229,8 @@ let rec cmt_files_under path =
   | true ->
     Sys.readdir path
     |> Array.to_list
-    |> List.concat_map (fun entry -> cmt_files_under (Filename.concat path entry))
+    |> List.concat_map (fun entry ->
+      cmt_files_under (Filename.concat path entry))
   | false -> if Filename.check_suffix path ".cmt" then [ path ] else []
   | exception Sys_error message ->
     Printf.eprintf "[type_table] skipping %s\n%!" message;
@@ -244,10 +248,13 @@ end
 
 let table_of_roots roots =
   let declarations : (string, Declaration.t) Hashtbl.t = Hashtbl.create 97 in
-  let constructions : (string, Construction.t) Hashtbl.t = Hashtbl.create 97 in
+  let constructions : (string, Construction.t) Hashtbl.t =
+    Hashtbl.create 97
+  in
   let read_cmt cmt_path =
     let unit_name =
-      display_unit_name (Filename.remove_extension (Filename.basename cmt_path))
+      display_unit_name
+        (Filename.remove_extension (Filename.basename cmt_path))
     in
     match (Cmt_format.read_cmt cmt_path).cmt_annots with
     | Implementation structure ->
@@ -283,13 +290,15 @@ let table_of_roots roots =
     (fun _ (c : Construction.t) acc ->
       let type_name, immutable =
         match Hashtbl.find_opt declarations c.declaration_key with
-        | Some { Declaration.display_name; immutable } -> display_name, immutable
+        | Some { Declaration.display_name; immutable } ->
+          display_name, immutable
         | None -> c.fallback_name, c.fallback_immutable
       in
       { Site.site = c.site; type_name; words = c.words; immutable } :: acc)
     constructions
     []
-  |> List.sort (fun (a : Site.t) (b : Site.t) -> String.compare a.site b.site)
+  |> List.sort (fun (a : Site.t) (b : Site.t) ->
+    String.compare a.site b.site)
 ;;
 
 let to_json (rows : Site.t list) : Yojson.Safe.t =

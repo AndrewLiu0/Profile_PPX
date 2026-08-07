@@ -5,10 +5,12 @@
    worth of batches can produce. *)
 let max_samples = 1_000
 
-(* How long [Time_benchmark.time_analysis] keeps taking samples, in seconds *)
-(* TEMP: dropped from 5.0 to 0.5 for faster iteration while exploring perf -
-   revert before committing anything real. *)
-let quota_secs = 0.5
+(* How long [Time_benchmark.time_analysis] keeps taking samples, in seconds —
+   core_bench's default. Both halves of every batch spend from this one
+   budget, so it bounds a binding's whole measurement; fast functions stop
+   early at [max_samples] instead of using it all. The whole-suite loop is
+   PROFILE_ONLY, not a smaller quota. *)
+let quota_secs = 10.0
 
 (* Batch sizes grow by this factor between samples, with a floor of one extra
    call per sample (same as core_bench). *)

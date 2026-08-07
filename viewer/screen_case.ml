@@ -355,7 +355,7 @@ let shelf_view
                ~budget_px:(text_right -. tx)
                ~char_w:char_w_13
                (sprintf
-                  "%s:%d · %d samples%s"
+                  "%s:%d · %d samples%s%s"
                   wall.file
                   shelf.line
                   (List.length shelf.samples)
@@ -363,6 +363,11 @@ let shelf_view
                      books carry a baseline to compare against *)
                   (if Option.is_some shelf.baseline
                    then " · re-benched"
+                   else "")
+                  (* the nanos slope is within reach of the harness's own
+                     per-call cost — resolution, not signal *)
+                  (if Trace_data.Shelf.at_harness_floor shelf
+                   then " · at harness floor"
                    else "")))
         ; metrics_line
         ]
