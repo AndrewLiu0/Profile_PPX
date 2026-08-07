@@ -43,9 +43,18 @@
     its shelf carries both measurements and every other shelf is untouched.
     Deleting the trace file gives a fresh, baseline-free run.
 
-    [leaks] lists the allocating call sites this binding left outstanding,
-    biggest first, already narrowed by [Runtime.bench] to the window of
-    that binding's own call. Where [per_call]'s [live_words] says how much
+    [leaks] lists the allocating call sites this binding left
+    outstanding, already narrowed by [Runtime.bench] to the window of
+    that binding's own call — sorted by [rate], not size, because the
+    slope is the leak signal and the biggest level is routinely the most
+    innocent row. Each entry also carries that evidence: [series], the
+    site's outstanding level at the end of each measured batch against
+    cumulative runs (from {!Memprof.Stat.t}'s per-batch snapshots), and
+    [rate], its fitted slope in words retained per call — an intercept
+    absorbs whatever was already outstanding before the window, and
+    [rate] is null with fewer than two observations. [series] covers
+    only the stored sample batches, so its last level can sit well below
+    the whole-call [words] total. Where [per_call]'s [live_words] says how much
     a call retains, this says which line it was retained at - so the two
     answer different halves of the same question. A site is not itself a
     profiled binding: it is wherever the allocation happened, which may be

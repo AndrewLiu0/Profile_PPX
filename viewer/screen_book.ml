@@ -525,7 +525,7 @@ let size_histogram ~(heap : string) (buckets : Trace_data.Size_bucket.t list) =
       ~attrs:
         [ Vdom.Attr.create
             "style"
-            "display:grid;grid-template-columns:104px 1fr 34px;align-items:center;gap:8px;margin-bottom:3px"
+            "display:grid;grid-template-columns:104px 1fr 34px;align-items:center;gap:8px;margin-bottom:10px"
         ]
       [ Vdom.Node.div
           ~attrs:
@@ -538,14 +538,14 @@ let size_histogram ~(heap : string) (buckets : Trace_data.Size_bucket.t list) =
           ~attrs:
             [ Vdom.Attr.create
                 "style"
-                "background:var(--color-neutral-200);border-radius:2px;height:12px"
+                "background:var(--color-neutral-200);border-radius:3px;height:24px"
             ]
           [ Vdom.Node.div
               ~attrs:
                 [ Vdom.Attr.create
                     "style"
                     (sprintf
-                       "width:%.1f%%;height:12px;border-radius:2px;background:var(--color-accent,#8a6d3b)"
+                       "width:%.1f%%;height:24px;border-radius:3px;background:var(--color-accent,#8a6d3b)"
                        (Float.max pct 2.))
                 ]
               []
@@ -604,14 +604,20 @@ let types_table (types : Trace_data.Type_row.t list) =
         [ Vdom.Node.td [ Vdom.Node.text r.type_name ]
         ; Vdom.Node.td
             ~attrs:
-              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+              [ Vdom.Attr.create
+                  "style"
+                  "text-align:right;white-space:nowrap;color:var(--color-neutral-600)"
+              ]
             [ Vdom.Node.text (Hum.grouped_int (Float.of_int r.allocs)) ]
         ; Vdom.Node.td
-            ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+            ~attrs:[ Vdom.Attr.create "style" "text-align:right;white-space:nowrap" ]
             [ Vdom.Node.text words ]
         ; Vdom.Node.td
             ~attrs:
-              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
+              [ Vdom.Attr.create
+                  "style"
+                  "text-align:right;white-space:nowrap;color:var(--color-neutral-600)"
+              ]
             [ Vdom.Node.text share ]
         ])
   in
@@ -656,26 +662,308 @@ let types_table (types : Trace_data.Type_row.t list) =
    The site is the allocating line, which is often not the profiled
    binding's own: walking out of the stdlib lands on whichever frame first
    belongs to this project, so a caller's line can appear here. *)
-let leak_table (leaks : Trace_data.Leak.t list) =
-  let short site =
-    (* the display form is "file:line (Some__Long__Module.fn)"; the module
-       path is redundant next to the function name already in the title *)
-    match String.lsplit2 site ~on:'(' with
-    | Some (position, _) -> String.strip position
-    | None -> site
+(* A site's outstanding level across the measured batches, as a 64×16
+   inline polyline. No axes, no labels — the shape is the answer: a
+   rising line leaks, a flat one kept something once, a sawtooth churns.
+   A flat series draws at mid-height so "no movement" still reads as a
+   line, not an absence. Same accent the histogram bars wear: one data
+   ink for one data role. *)
+let leak_sparkline (series : (int * int) list) =
+  match series with
+  | [] | [ _ ] -> Vdom.Node.none
+  | series ->
+    let width = 64. in
+    let height = 16. in
+    let inset = 2. in
+    let xs = List.map series ~f:(fun (runs, _) -> Float.of_int runs) in
+    let ys = List.map series ~f:(fun (_, words) -> Float.of_int words) in
+    let x_min = List.reduce_exn xs ~f:Float.min in
+    let x_max = List.reduce_exn xs ~f:Float.max in
+    let y_min = List.reduce_exn ys ~f:Float.min in
+    let y_max = List.reduce_exn ys ~f:Float.max in
+    let x_px x =
+      match Float.(x_max > x_min) with
+      | true ->
+        inset +. ((x -. x_min) /. (x_max -. x_min) *. (width -. (2. *. inset)))
+      | false -> width /. 2.
+    in
+    let y_px y =
+      match Float.(y_max > y_min) with
+      | true ->
+        height
+        -. inset
+        -. ((y -. y_min) /. (y_max -. y_min) *. (height -. (2. *. inset)))
+      | false -> height /. 2.
+    in
+    let points =
+      List.zip_exn xs ys
+      |> List.map ~f:(fun (x, y) -> sprintf "%.1f,%.1f" (x_px x) (y_px y))
+      |> String.concat ~sep:" "
+    in
+    let last_x, last_y = List.last_exn (List.zip_exn xs ys) in
+    Vdom.Node.create_svg
+      "svg"
+      ~attrs:
+        [ Vdom.Attr.create "width" "64"
+        ; Vdom.Attr.create "height" "16"
+        ; Vdom.Attr.create "viewBox" "0 0 64 16"
+        ; Vdom.Attr.create "style" "display:block;margin-left:auto"
+        ]
+      [ Vdom.Node.create_svg
+          "polyline"
+          ~attrs:
+            [ Vdom.Attr.create "points" points
+            ; Vdom.Attr.create "fill" "none"
+            ; Vdom.Attr.create "stroke" "var(--color-accent,#8a6d3b)"
+            ; Vdom.Attr.create "stroke-width" "2"
+            ; Vdom.Attr.create "stroke-linejoin" "round"
+            ; Vdom.Attr.create "stroke-linecap" "round"
+            ]
+          []
+      ; Vdom.Node.create_svg
+          "circle"
+          ~attrs:
+            [ Vdom.Attr.create "cx" (sprintf "%.1f" (x_px last_x))
+            ; Vdom.Attr.create "cy" (sprintf "%.1f" (y_px last_y))
+            ; Vdom.Attr.create "r" "2"
+            ; Vdom.Attr.create "fill" "var(--color-accent,#8a6d3b)"
+            ]
+          []
+      ]
+;;
+
+(* The display form is "file:line (Some__Long__Module.fn)"; the module
+   path is redundant wherever the function name is already on show. *)
+let short_site site =
+  match String.lsplit2 site ~on:'(' with
+  | Some (position, _) -> String.strip position
+  | None -> site
+;;
+
+(* The ledger's chart: one line per allocating site, y = the site's
+   outstanding growth since the window's first observation, x =
+   cumulative runs. Subtracting each series' first level is the same
+   move the fitted rate makes with its intercept — whatever was already
+   outstanding before the window is not this window's story — and it
+   puts every line at zero on the left edge, so slopes compare by eye:
+   rising = retained per call, flat = kept once or freed in time.
+
+   Sites arrive rate-sorted; the worst wears the accent and the next
+   three are drawn in ink and labeled, the rest fade to background
+   lines. Labels sit in a right gutter at each line's end, nudged apart
+   when lines land close. *)
+let leaks_chart (leaks : Trace_data.Leak.t list) =
+  let series =
+    List.filter_map leaks ~f:(fun (l : Trace_data.Leak.t) ->
+      match l.series with
+      | [] | [ _ ] -> None
+      | (_, first) :: _ as points ->
+        Some
+          ( l.site
+          , List.map points ~f:(fun (runs, words) ->
+              Float.of_int runs, Float.of_int (words - first)) ))
+  in
+  match series with
+  | [] ->
+    Vdom.Node.div
+      ~attrs:
+        [ Vdom.Attr.create
+            "style"
+            "margin-top:14px;font-size:13px;color:var(--color-neutral-700)"
+        ]
+      [ Vdom.Node.text
+          "no per-batch observations to chart — the table below still \
+           holds the window totals"
+      ]
+  | series ->
+    let plot_left = 70. in
+    let plot_right = 440. in
+    let plot_base = 300. in
+    let top = 20. in
+    let label_x = 448. in
+    let all_points = List.concat_map series ~f:snd in
+    let x_max =
+      List.fold all_points ~init:1. ~f:(fun acc (x, _) -> Float.max acc x)
+    in
+    let y_max =
+      List.fold all_points ~init:1. ~f:(fun acc (_, y) -> Float.max acc y)
+    in
+    let y_min =
+      Float.min 0. (List.fold all_points ~init:0. ~f:(fun acc (_, y) -> Float.min acc y))
+    in
+    let x_px x = plot_left +. (x /. x_max *. (plot_right -. plot_left)) in
+    let y_px y =
+      plot_base -. ((y -. y_min) /. (y_max -. y_min) *. (plot_base -. top))
+    in
+    let zero_y = y_px 0. in
+    let lines =
+      List.mapi series ~f:(fun rank (_, points) ->
+        let stroke, stroke_width =
+          match rank with
+          | 0 -> "var(--color-accent,#8a6d3b)", 2.5
+          | 1 | 2 | 3 -> "var(--color-neutral-600,#6f6c64)", 1.5
+          | _ -> "var(--color-neutral-300,#d8d4cb)", 1.2
+        in
+        Svg.node
+          "polyline"
+          ~attrs:
+            [ Svg.points
+                (List.map points ~f:(fun (x, y) -> x_px x, y_px y))
+            ; Svg.attr "fill" "none"
+            ; Svg.attr "stroke" stroke
+            ; Svg.fattr "stroke-width" stroke_width
+            ; Svg.attr "stroke-linejoin" "round"
+            ; Svg.attr "stroke-linecap" "round"
+            ]
+          [])
+      (* background lines first, the accent line painted last *)
+      |> List.rev
+    in
+    let labels =
+      (* one label per prominent line, spread apart where lines end close
+         together; text wears ink, the line beside it carries identity *)
+      List.filteri series ~f:(fun rank _ -> rank < 4)
+      |> List.map ~f:(fun (site, points) ->
+        let _, end_y = List.last_exn points in
+        y_px end_y, short_site site)
+      |> List.sort ~compare:(fun (a, _) (b, _) -> Float.compare a b)
+      |> List.folding_map ~init:Float.neg_infinity ~f:(fun previous (y, text) ->
+        let y = Float.max y (previous +. 14.) in
+        y, (Float.clamp_exn y ~min:(top +. 8.) ~max:plot_base, text))
+      |> List.map ~f:(fun (y, text) ->
+        Svg.text
+          ~attrs:
+            [ Svg.x label_x
+            ; Svg.y (y +. 4.)
+            ; Svg.font_size 12.
+            ; Svg.fill "var(--color-neutral-700)"
+            ; Svg.stroke Svg.none
+            ]
+          text)
+    in
+    let headline =
+      (* the y-scale adapts to the data, so a 30-word drift draws with
+         the same slope as a 500k-word leak - this number is the scale's
+         conscience, readable before the axis is *)
+      match List.hd leaks with
+      | Some { Trace_data.Leak.rate = Some rate; _ } ->
+        [ Svg.text
+            ~attrs:
+              [ Svg.x (plot_left +. 10.)
+              ; Svg.y (top +. 14.)
+              ; Svg.font_size 14.
+              ; Svg.fill "var(--color-accent-800,#5d4a28)"
+              ; Svg.stroke Svg.none
+              ]
+            (sprintf "top rate %s w/call" (Hum.sig3 rate))
+        ]
+      | Some { Trace_data.Leak.rate = None; _ } | None -> []
+    in
+    let frame =
+      headline
+      @ [ (* the zero line: everything above it is growth this window *)
+          Svg.path
+          ~attrs:
+            [ Svg.stroke Svg.ink
+            ; Svg.stroke_opacity 0.7
+            ; Svg.stroke_width 1.2
+            ; Svg.fill Svg.none
+            ]
+          (sprintf "M%g %gH%g" plot_left zero_y plot_right)
+      ; Svg.text
+          ~attrs:
+            [ Svg.x (plot_left -. 8.)
+            ; Svg.y (zero_y +. 4.)
+            ; Svg.attr "text-anchor" "end"
+            ; Svg.font_size 12.
+            ; Svg.fill "var(--color-neutral-700)"
+            ; Svg.stroke Svg.none
+            ]
+          "0"
+      ; Svg.text
+          ~attrs:
+            [ Svg.x (plot_left -. 8.)
+            ; Svg.y (top +. 4.)
+            ; Svg.attr "text-anchor" "end"
+            ; Svg.font_size 12.
+            ; Svg.fill "var(--color-neutral-700)"
+            ; Svg.stroke Svg.none
+            ]
+          (Hum.grouped_int y_max ^ " w")
+      ; Svg.text
+          ~attrs:
+            [ Svg.x plot_left
+            ; Svg.y (plot_base +. 22.)
+            ; Svg.font_size 12.
+            ; Svg.fill "var(--color-neutral-700)"
+            ; Svg.stroke Svg.none
+            ]
+          "0"
+      ; Svg.text
+          ~attrs:
+            [ Svg.x plot_right
+            ; Svg.y (plot_base +. 22.)
+            ; Svg.attr "text-anchor" "end"
+            ; Svg.font_size 12.
+            ; Svg.fill "var(--color-neutral-700)"
+            ; Svg.stroke Svg.none
+            ]
+          (sprintf "%g runs" x_max)
+      ]
+    in
+    Svg.node
+      "svg"
+      ~attrs:
+        [ Svg.viewbox ~min_x:0. ~min_y:0. ~w:620. ~h:330.
+        ; Svg.attr "width" "100%"
+        ; Svg.attr "style" "display:block"
+        ; Svg.attr "role" "img"
+        ; Svg.attr
+            "aria-label"
+            "Outstanding growth per allocating site across the measured \
+             batches"
+        ]
+      (frame @ lines @ labels)
+;;
+
+(* [trend] draws the per-row sparkline — wanted where the table stands
+   alone (nowhere today), dropped where it sits beside the ledger's
+   chart, which shows the same trends bigger. *)
+let leak_table ?(trend = true) (leaks : Trace_data.Leak.t list) =
+  let short = short_site in
+  let trend_cell (l : Trace_data.Leak.t) =
+    if trend
+    then
+      [ Vdom.Node.td
+          ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+          [ leak_sparkline l.series ]
+      ]
+    else []
   in
   let rows =
     List.map leaks ~f:(fun (l : Trace_data.Leak.t) ->
       Vdom.Node.tr
-        [ Vdom.Node.td [ Vdom.Node.text (short l.site) ]
+        ([ Vdom.Node.td [ Vdom.Node.text (short l.site) ] ]
+         @ trend_cell l
+         @ [ Vdom.Node.td
+            ~attrs:
+              [ Vdom.Attr.create
+                  "style"
+                  "text-align:right;font-weight:600;white-space:nowrap"
+              ]
+            [ Vdom.Node.text
+                (match l.rate with
+                 | None -> "—"
+                 | Some rate -> Hum.sig3 rate)
+            ]
         ; Vdom.Node.td
             ~attrs:
-              [ Vdom.Attr.create "style" "text-align:right;color:var(--color-neutral-600)" ]
-            [ Vdom.Node.text (Int.to_string l.allocs) ]
-        ; Vdom.Node.td
-            ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
+              [ Vdom.Attr.create
+                  "style"
+                  "text-align:right;color:var(--color-neutral-600)"
+              ]
             [ Vdom.Node.text (Hum.grouped_int (Float.of_int l.words) ^ " w") ]
-        ])
+           ]))
   in
   Vdom.Node.div
     [ Vdom.Node.div
@@ -684,7 +972,10 @@ let leak_table (leaks : Trace_data.Leak.t list) =
               "style"
               "margin-top:14px;margin-bottom:6px;font-size:13px;color:var(--color-neutral-700)"
           ]
-        [ Vdom.Node.text "Still outstanding, by allocating line" ]
+        [ Vdom.Node.text
+            "Still outstanding, by allocating line — the rate is the leak \
+             signal; a big but flat level was kept once"
+        ]
     ; Vdom.Node.create
         "table"
         ~attrs:[ Vdom.Attr.class_ "table" ]
@@ -692,14 +983,27 @@ let leak_table (leaks : Trace_data.Leak.t list) =
             "thead"
             ~attrs:[]
             [ Vdom.Node.tr
-                [ Vdom.Node.th [ Vdom.Node.text "Site" ]
-                ; Vdom.Node.th
-                    ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
-                    [ Vdom.Node.text "Allocs" ]
-                ; Vdom.Node.th
-                    ~attrs:[ Vdom.Attr.create "style" "text-align:right" ]
-                    [ Vdom.Node.text "Words" ]
-                ]
+                ([ Vdom.Node.th [ Vdom.Node.text "Site" ] ]
+                 @ (if trend
+                    then
+                      [ Vdom.Node.th
+                          ~attrs:
+                            [ Vdom.Attr.create "style" "text-align:right" ]
+                          [ Vdom.Node.text "Trend" ]
+                      ]
+                    else [])
+                 @ [ Vdom.Node.th
+                       ~attrs:
+                         [ Vdom.Attr.create
+                             "style"
+                             "text-align:right;white-space:nowrap"
+                         ]
+                       [ Vdom.Node.text "Rate, w/call" ]
+                   ; Vdom.Node.th
+                       ~attrs:
+                         [ Vdom.Attr.create "style" "text-align:right" ]
+                       [ Vdom.Node.text "Outstanding" ]
+                   ])
             ]
         ; Vdom.Node.create "tbody" ~attrs:[] rows
         ]
@@ -782,7 +1086,7 @@ let allocations_view
           ; Vdom.Attr.on_click (fun _ -> Vdom.Effect.Stop_propagation)
           ]
         [ Vdom.Node.div
-            ~attrs:[ Vdom.Attr.class_ "babel-dialog-grid" ]
+            ~attrs:[ Vdom.Attr.class_ "babel-dialog-grid-wide" ]
             [ Vdom.Node.div
                 ~attrs:[ Vdom.Attr.class_ "babel-dialog-left" ]
                 ([ Vdom.Node.div
@@ -823,6 +1127,113 @@ let allocations_view
                 ; (if List.is_empty shelf.types
                    then Vdom.Node.none
                    else types_table shelf.types)
+                ; Vdom.Node.div
+                    ~attrs:[ Vdom.Attr.class_ "dialog-actions" ]
+                    [ Vdom.Node.button
+                        ~attrs:
+                          [ Vdom.Attr.class_ "btn btn-ghost"
+                          ; Vdom.Attr.on_click (fun _ -> on_close)
+                          ]
+                        [ Vdom.Node.text "Close" ]
+                    ]
+                ]
+            ]
+        ]
+    ]
+;;
+
+(* The ledger's own spread: net retention, promoted out of the live_*
+   books' margins. Left page, each site's outstanding growth over the
+   measured batches; right page, the rate table. The chart answers
+   "which line is leaking" at a glance; the table puts numbers on it. *)
+let leaks_view
+  ~(wall : Trace_data.Wall.t)
+  ~(shelf : Trace_data.Shelf.t)
+  ~on_close
+  =
+  let card =
+    Vdom.Node.div
+      ~attrs:[ Vdom.Attr.class_ "card" ]
+      [ Vdom.Node.div
+          ~attrs:[ Vdom.Attr.class_ "card-kicker" ]
+          [ Vdom.Node.text "Current selection" ]
+      ; Vdom.Node.div
+          ~attrs:
+            [ Vdom.Attr.class_ "card-title"
+            ; Vdom.Attr.create "style" "font-size:24px"
+            ]
+          [ Vdom.Node.text shelf.function_name ]
+      ; Vdom.Node.div
+          ~attrs:
+            [ Vdom.Attr.class_ "card-body"
+            ; Vdom.Attr.create "style" "font-size:15px;line-height:1.6"
+            ]
+          [ Vdom.Node.div
+              [ Vdom.Node.text (sprintf "%s:%d" wall.file shelf.line) ]
+          ; Vdom.Node.div
+              [ Vdom.Node.text "volume "
+              ; Vdom.Node.create "em" ~attrs:[] [ Vdom.Node.text "leaks" ]
+              ]
+          ]
+      ; Vdom.Node.div
+          ~attrs:[ Vdom.Attr.class_ "card-meta" ]
+          [ Vdom.Node.text
+              "net retention — what a call left behind, not what it \
+               allocated"
+          ]
+      ]
+  in
+  Vdom.Node.div
+    ~attrs:
+      [ Vdom.Attr.class_ "dialog-backdrop"
+      ; Vdom.Attr.on_click (fun _ -> on_close)
+      ]
+    [ Vdom.Node.div
+        ~attrs:
+          [ Vdom.Attr.class_ "dialog elev-lg babel-dialog"
+          ; Vdom.Attr.on_click (fun _ -> Vdom.Effect.Stop_propagation)
+          ]
+        [ Vdom.Node.div
+            ~attrs:[ Vdom.Attr.class_ "babel-dialog-grid" ]
+            [ Vdom.Node.div
+                ~attrs:[ Vdom.Attr.class_ "babel-dialog-left" ]
+                [ Vdom.Node.div
+                    ~attrs:
+                      [ Vdom.Attr.create
+                          "style"
+                          "display:flex;align-items:baseline;gap:16px;margin-bottom:2px"
+                      ]
+                    [ Vdom.Node.div
+                        ~attrs:
+                          [ Vdom.Attr.class_ "dialog-title"
+                          ; Vdom.Attr.create "style" "font-size:30px"
+                          ]
+                        [ Vdom.Node.text (shelf.function_name ^ " · leaks") ]
+                    ; Vdom.Node.span
+                        ~attrs:[ Vdom.Attr.class_ "tag tag-accent" ]
+                        [ Vdom.Node.text "ledger open" ]
+                    ]
+                ; Vdom.Node.div
+                    ~attrs:
+                      [ Vdom.Attr.create
+                          "style"
+                          "font-size:15px;color:var(--color-neutral-700);margin-bottom:14px"
+                      ]
+                    [ Vdom.Node.text
+                        "Each line is one allocating site's outstanding \
+                         growth since the window began — rising means \
+                         retained per call, flat means kept once or freed \
+                         in time. A big level with a flat line is not a \
+                         leak; a modest level that never stops climbing \
+                         is."
+                    ]
+                ; leaks_chart shelf.leaks
+                ]
+            ; Vdom.Node.div
+                ~attrs:[ Vdom.Attr.class_ "babel-dialog-right" ]
+                [ card
+                ; (* the big chart next door already draws every trend *)
+                  leak_table ~trend:false shelf.leaks
                 ; Vdom.Node.div
                     ~attrs:[ Vdom.Attr.class_ "dialog-actions" ]
                     [ Vdom.Node.button
@@ -1173,13 +1584,10 @@ let regression_view
                 [ card
                 ; delta_card
                 ; sample_table ~metric:id.metric ~points
-                ; (if String.is_prefix id.metric ~prefix:"live_"
-                      && not (List.is_empty shelf.leaks)
-                   then leak_table shelf.leaks
-                   else Vdom.Node.none)
-                  (* the distributions - size histograms and the
-                     per-type breakdown - live in the shelf's plates
-                     volume now, not in every allocation book's margin *)
+                  (* every table moved out to the special volumes: the
+                     distributions to the plates volume, the per-site
+                     leak ledger to the leaks volume - a regression book
+                     keeps only its own fit *)
                 ; Vdom.Node.div
                     ~attrs:[ Vdom.Attr.class_ "dialog-actions" ]
                     [ Vdom.Node.button
@@ -1207,10 +1615,12 @@ let regression_view
     ]
 ;;
 
-(* One door, two rooms: the sentinel plates volume opens its spread,
+(* One door, three rooms: the sentinel volumes open their spreads,
    every real metric opens its regression. *)
 let view ~wall ~shelf ~(id : Book_id.t) ~on_close ~on_prev ~on_next =
   if String.equal id.metric Trace_data.allocations_metric
   then allocations_view ~wall ~shelf ~on_close
+  else if String.equal id.metric Trace_data.leaks_metric
+  then leaks_view ~wall ~shelf ~on_close
   else regression_view ~wall ~shelf ~id ~on_close ~on_prev ~on_next
 ;;

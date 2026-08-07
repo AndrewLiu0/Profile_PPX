@@ -103,7 +103,49 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
      window of one profiled call, so every entry here was retained by this
      shelf's binding. Position is exported in parts so a consumer can place
      an entry by file and line without parsing the display string. *)
-  let leak_to_json (e : Memprof.Leak_report.Entry.t) =
+  (* A site's outstanding level at the end of each measured batch,
+     against cumulative runs — the time axis a single snapshot lacks.
+     The slope of that series is the site's leak RATE (words retained
+     per call): the one number that separates a genuine leak (log_event,
+     ~10k w/call forever) from a large legitimate allocation
+     (alloc_large, huge level, ~zero slope). Ordinary least squares
+     with an intercept, so pre-window outstanding — a constant offset in
+     every level — cancels out of the slope. *)
+  let site_series (m : Measurement.t) ~site =
+    Array.fold m.samples ~init:(0, []) ~f:(fun (runs_so_far, acc) sample ->
+      let runs_so_far = runs_so_far + sample.Sample_structure.runs in
+      let words =
+        List.Assoc.find
+          sample.memprof_stats.Memprof.Stat.outstanding_by_site
+          site
+          ~equal:String.equal
+        |> Option.value ~default:0
+      in
+      runs_so_far, (runs_so_far, words) :: acc)
+    |> snd
+    |> List.rev
+  in
+  let slope_of_series series =
+    match series with
+    | [] | [ _ ] -> None
+    | series ->
+      let n = Float.of_int (List.length series) in
+      let xs = List.map series ~f:(fun (runs, _) -> Float.of_int runs) in
+      let ys = List.map series ~f:(fun (_, words) -> Float.of_int words) in
+      let x_mean = List.sum (module Float) xs ~f:Fn.id /. n in
+      let y_mean = List.sum (module Float) ys ~f:Fn.id /. n in
+      let covariance =
+        List.sum
+          (module Float)
+          (List.zip_exn xs ys)
+          ~f:(fun (x, y) -> (x -. x_mean) *. (y -. y_mean))
+      in
+      let variance =
+        List.sum (module Float) xs ~f:(fun x -> (x -. x_mean) **. 2.)
+      in
+      if Float.(variance <= 0.) then None else Some (covariance /. variance)
+  in
+  let leak_to_json (m : Measurement.t) (e : Memprof.Leak_report.Entry.t) =
     let position =
       match e.location with
       | None -> []
@@ -113,10 +155,19 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
         ; "function", `String l.function_name
         ]
     in
+    let series = site_series m ~site:e.call_site in
     `Assoc
       ((("site", `String e.call_site) :: position)
        @ [ "allocs", `Int e.outstanding_allocs
          ; "words", `Int e.outstanding_words
+         ; ( "rate"
+           , match slope_of_series series with
+             | Some rate -> `Float rate
+             | None -> `Null )
+         ; ( "series"
+           , `List
+               (List.map series ~f:(fun (runs, words) ->
+                  `Assoc [ "runs", `Int runs; "words", `Int words ])) )
          ])
   in
   (* The size histogram is the one output that is a distribution, not a
@@ -209,7 +260,25 @@ let to_yojson ~(type_table : Type_table.t) () : Yojson.Safe.t =
       ; "models", Measurement.models_to_yojson e.measurement
       ; "summary", Measurement.summary_to_yojson e.measurement
       ; "samples", Measurement.samples_to_yojson e.measurement
-      ; "leaks", `List (List.map e.leaks ~f:leak_to_json)
+      ; ( "leaks"
+        , (* rate first, not size: the slope is the leak signal, and the
+             biggest level is routinely the most innocent row *)
+          let rate (entry : Memprof.Leak_report.Entry.t) =
+            slope_of_series (site_series e.measurement ~site:entry.call_site)
+          in
+          let sorted =
+            List.sort e.leaks ~compare:(fun a b ->
+              match rate a, rate b with
+              | Some ra, Some rb ->
+                (match Float.compare rb ra with
+                 | 0 -> Int.compare b.outstanding_words a.outstanding_words
+                 | c -> c)
+              | Some _, None -> -1
+              | None, Some _ -> 1
+              | None, None ->
+                Int.compare b.outstanding_words a.outstanding_words)
+          in
+          `List (List.map sorted ~f:(leak_to_json e.measurement)) )
       ; ( "sizes"
         , `Assoc
             [ "minor", sizes_to_json e.measurement ~heap:(fun s -> s.minor)

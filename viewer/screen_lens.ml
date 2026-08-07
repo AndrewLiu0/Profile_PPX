@@ -78,30 +78,26 @@ let shelf_svg
       Float.max acc (x +. w))
   in
   (* The special volumes stand apart at the right end — a wider gap and
-     plain unhatched spines. First the plates volume (the shelf's
-     distributions; it opens its own spread on click), then the almanac
-     (the summary metrics; hover-only, nothing to open). *)
+     plain unhatched spines. In order: the plates volume (gross
+     distributions), the leak ledger (net retention) — both open their
+     own spread on click — then the almanac (the summary metrics;
+     hover-only, nothing to open). [claim] walks the free edge rightward
+     as each present volume takes its slot. *)
   let summary_w = 88. in
-  let allocations_w = 88. in
-  let allocations_x =
-    if Trace_data.has_allocations shelf
-    then Some (if List.is_empty placed then margin else books_end +. 20.)
-    else None
+  let special_w = 88. in
+  let start_edge =
+    if List.is_empty placed then margin else books_end +. 20.
   in
-  let summary_x =
-    if List.is_empty shelf.summary
-    then None
-    else (
-      match allocations_x with
-      | Some ax -> Some (ax +. allocations_w +. 20.)
-      | None ->
-        Some (if List.is_empty placed then margin else books_end +. 20.))
+  let claim edge present =
+    if present then Some edge, edge +. special_w +. 20. else None, edge
   in
+  let allocations_x, edge = claim start_edge (Trace_data.has_allocations shelf) in
+  let leaks_x, edge = claim edge (Trace_data.has_leaks shelf) in
+  let summary_x, edge = claim edge (not (List.is_empty shelf.summary)) in
   let content_right =
-    match summary_x, allocations_x with
-    | Some sx, _ -> sx +. summary_w
-    | None, Some ax -> ax +. allocations_w
-    | None, None -> books_end
+    match allocations_x, leaks_x, summary_x with
+    | None, None, None -> books_end
+    | _ -> edge -. 20.
   in
   let vb_w = content_right +. margin in
   let book_nodes =
@@ -145,21 +141,21 @@ let shelf_svg
         ; bands = true
         })
   in
-  let allocations_node =
-    match allocations_x with
+  let special_node ~x ~metric ~label ~seed_salt =
+    match x with
     | None -> []
-    | Some ax ->
+    | Some x ->
       let id =
         { Book_id.function_name = shelf.function_name
         ; line = shelf.line
-        ; metric = Trace_data.allocations_metric
+        ; metric
         }
       in
-      let seed = String.hash shelf.function_name + 1 in
+      let seed = String.hash shelf.function_name + seed_salt in
       let h = 292. +. (Svg.rand ~seed ~i:7 ~j:3 *. 14.) in
       let anchor_pct =
         ( Float.clamp_exn
-            ((ax +. (allocations_w /. 2.) +. 8.) /. vb_w *. 100.)
+            ((x +. (special_w /. 2.) +. 8.) /. vb_w *. 100.)
             ~min:5.
             ~max:95.
         , (base_y -. h -. 18.) /. vb_h *. 100. )
@@ -177,17 +173,17 @@ let shelf_svg
                 set_hover (Some (id, anchor_pct)))
             ; Vdom.Attr.on_mouseleave (fun _ -> set_hover None)
             ]
-          { x = ax
+          { x
           ; base_y
-          ; w = allocations_w
+          ; w = special_w
           ; h
           ; top_dx = 12.
           ; top_dy = 10.
           ; tone
           ; label =
               Art_books.spine_label
-                ~text:"allocations"
-                ~w:allocations_w
+                ~text:label
+                ~w:special_w
                 ~h
                 ~y_inset:16.
                 ~max_size:20.
@@ -197,6 +193,20 @@ let shelf_svg
           ; bands = true
           }
       ]
+  in
+  let allocations_node =
+    special_node
+      ~x:allocations_x
+      ~metric:Trace_data.allocations_metric
+      ~label:"allocations"
+      ~seed_salt:1
+  in
+  let leaks_node =
+    special_node
+      ~x:leaks_x
+      ~metric:Trace_data.leaks_metric
+      ~label:"leaks"
+      ~seed_salt:2
   in
   let summary_node =
     match summary_x with
@@ -378,7 +388,7 @@ let shelf_svg
         :: frame)
        @ [ Svg.g
              ~attrs:[ Svg.stroke Svg.ink; Svg.stroke_width 1.2 ]
-             (book_nodes @ allocations_node @ summary_node @ board)
+             (book_nodes @ allocations_node @ leaks_node @ summary_node @ board)
          ]
        @ figures)
   in

@@ -90,6 +90,12 @@ module Leak = struct
     ; line : int option
     ; allocs : int
     ; words : int
+    ; rate : float option
+      (* fitted words-retained-per-call — the slope of [series], and the
+         actual leak signal; [None] when too few batches to fit *)
+    ; series : (int * int) list
+      (* (cumulative runs, outstanding words) at each measured batch's
+         end — the sparkline's points; rising = leaking, flat = kept *)
     }
   [@@deriving sexp_of]
 end
@@ -270,6 +276,20 @@ let parse_exn json_text =
                   | _ -> None)
              ; allocs = member "allocs" e |> to_int
              ; words = member "words" e |> to_int
+             ; rate =
+                 (* absent in traces written before per-site rates *)
+                 (match member "rate" e with
+                  | `Float rate -> Some rate
+                  | `Int rate -> Some (Float.of_int rate)
+                  | _ -> None)
+             ; series =
+                 (match member "series" e with
+                  | `Null -> []
+                  | s ->
+                    to_list s
+                    |> List.map ~f:(fun point ->
+                      ( member "runs" point |> to_int
+                      , member "words" point |> to_int )))
              }))
     ; sizes =
         (* absent in traces written before the histogram was exported *)
@@ -385,6 +405,15 @@ let has_allocations (shelf : Shelf.t) =
   || List.exists shelf.sizes ~f:(fun (_, buckets) ->
     not (List.is_empty buckets))
 ;;
+
+(* The third special volume: the ledger of what this binding's calls
+   left outstanding, by allocating line — net retention, where the
+   plates volume is gross construction. Its own book for the same
+   reason as the plates volume: a per-site table with a time series is
+   not a scalar, and buried in a live_* book's margin it answered a
+   question nobody could see being asked. *)
+let leaks_metric = "leaks"
+let has_leaks (shelf : Shelf.t) = not (List.is_empty shelf.leaks)
 
 (* All of a wall's books ranked fattest to thinnest; the head is the hot
    book. Ties break toward shelf order. *)

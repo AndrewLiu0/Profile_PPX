@@ -158,6 +158,15 @@ module Stat = struct
     ; major : Counts.t
     ; gc : Gc_counters.t
     ; live : Live.t
+    ; outstanding_by_site : (string * int) list
+      (* per-site outstanding words as of this stat's capture - a LEVEL,
+         not a window delta like every other field: [diff] carries the
+         current snapshot through unchanged. Levels are the point: one
+         per batch, and the slope of a site's level against cumulative
+         runs is its per-call leak rate, which no single window can
+         give. The site key is the symbolicated display string
+         [Leak_report] uses, so consumers can match rows across the
+         two. *)
     }
 
   let zero () =
@@ -165,6 +174,7 @@ module Stat = struct
     ; major = Counts.zero ()
     ; gc = Gc_counters.snapshot ()
     ; live = Live.zero ()
+    ; outstanding_by_site = []
     }
   ;;
 
@@ -173,6 +183,11 @@ module Stat = struct
     ; major = Counts.diff current.major smaller.major
     ; gc = Gc_counters.diff current.gc smaller.gc
     ; live = Live.diff current.live smaller.live
+    ; outstanding_by_site =
+        (* a snapshot, not a counter: subtracting levels would turn a
+           leak-rate series back into the windowed view it exists to
+           escape *)
+        current.outstanding_by_site
     }
   ;;
 
@@ -285,11 +300,37 @@ let is_own_source_file (filename : string) : bool =
    key must be fixed once, at alloc time, so the matching dealloc can find
    the same entry; there's no way to defer "which frame is the real call
    site" to print time the way pretty-printing it is deferred. *)
+(* True when any of the entry's slots sits in the profiler's own
+   runtime/ - the frames [is_own_source_file] refuses to claim. *)
+let is_infrastructure_entry entry =
+  match Printexc.backtrace_slots_of_raw_entry entry with
+  | None -> false
+  | Some slots ->
+    Array.exists
+      (fun slot ->
+        match Printexc.Slot.location slot with
+        | Some loc ->
+          String.starts_with
+            ~prefix:infrastructure_source_prefix
+            loc.filename
+        | None -> false)
+      slots
+;;
+
 let call_site_of (allocation : Gc.Memprof.allocation)
   : Printexc.raw_backtrace_entry option
   =
   let entries = Printexc.raw_backtrace_entries allocation.callstack in
-  let rec first_own_frame i =
+  (* Walking outward, whichever comes first decides the allocation's
+     owner. A frame of the profiled program -> attribute there. An
+     infrastructure frame FIRST -> this is the harness's own allocation
+     (e.g. [Benchmark.analysis] boxing its batch timestamps inside the
+     tracked window, still reachable at the moment the ledger freezes,
+     dead microseconds later) -> attribute nowhere, rather than billing
+     ~3 phantom words per bracket to whatever caller line sits outside
+     runtime/ in the backtrace. Without this rule every profiled
+     function grew a small fake leak ledger. *)
+  let rec first_owner i =
     if i >= Array.length entries
     then None
     else (
@@ -302,11 +343,12 @@ let call_site_of (allocation : Gc.Memprof.allocation)
                  | None -> false)
                slots ->
         Some entries.(i)
-      | Some _ | None -> first_own_frame (i + 1))
+      | Some _ | None ->
+        if is_infrastructure_entry entries.(i)
+        then None
+        else first_owner (i + 1))
   in
-  match first_own_frame 0 with
-  | Some entry -> Some entry
-  | None -> if Array.length entries = 0 then None else Some entries.(0)
+  first_owner 0
 ;;
 
 (* Whole-program, per-call-site tracking of what's still outstanding -
@@ -387,17 +429,6 @@ let dealloc_impl (block_tag : Tag.t) : unit =
      | None -> ())
 ;;
 
-let current_stat () : Stat.t =
-  { Stat.minor = Stat.Counts.copy !global_minor_counts
-  ; major = Stat.Counts.copy !global_major_counts
-  ; gc = Stat.Gc_counters.snapshot ()
-  ; live =
-      { Stat.Live.live_words = !global_live_words
-      ; live_allocs = !global_live_allocs
-      }
-  }
-;;
-
 (* Symbolication is deliberately lazy: only ever called once per distinct
    call site, when print_leak_report runs - never on the sampling hot path.
 
@@ -470,6 +501,42 @@ let call_site_to_string (site : Printexc.raw_backtrace_entry) : string =
   match call_site_location site with
   | None -> "<unknown location>"
   | Some l -> Printf.sprintf "%s:%d (%s)" l.file l.line l.function_name
+;;
+
+(* Defined here rather than beside [Stat] because it symbolicates: the
+   per-site levels are keyed by display string so they line up with
+   [Leak_report]'s rows. Only ever called outside a tracker bracket
+   ([start_gc_tracker] before starting, [stop_gc_tracker] after
+   discarding), so neither the allocation nor the symbolication cost is
+   sampled as the profiled function's work. *)
+let current_stat () : Stat.t =
+  let site_levels =
+    (* merged by display string, same reasoning as [Leak_report.create]:
+       distinct raw entries can resolve to one location, and a consumer
+       looking a site up by name must see one summed row, not the first
+       of several *)
+    let merged : (string, int) Hashtbl.t = Hashtbl.create 97 in
+    Hashtbl.iter
+      (fun site (entry : Site_stats.t) ->
+        match entry.outstanding_words with
+        | 0 -> ()
+        | words ->
+          let key = call_site_to_string site in
+          (match Hashtbl.find_opt merged key with
+           | None -> Hashtbl.add merged key words
+           | Some existing -> Hashtbl.replace merged key (existing + words)))
+      outstanding_by_site;
+    Hashtbl.fold (fun site words acc -> (site, words) :: acc) merged []
+  in
+  { Stat.minor = Stat.Counts.copy !global_minor_counts
+  ; major = Stat.Counts.copy !global_major_counts
+  ; gc = Stat.Gc_counters.snapshot ()
+  ; live =
+      { Stat.Live.live_words = !global_live_words
+      ; live_allocs = !global_live_allocs
+      }
+  ; outstanding_by_site = site_levels
+  }
 ;;
 
 (* Structured leak-report data, kept separate from how it's displayed: a
@@ -633,6 +700,29 @@ let stop_gc_tracker (input : t) : Stat.t =
      after the fact. *)
   (match profiler with
    | Some tracker ->
+     (* Observe every pending death BEFORE the ledger freezes. [discard]
+        makes this tracker's callbacks never fire again, so any block
+        that is garbage-in-principle but not yet collected when the
+        bracket closes would stay "outstanding" forever - and since a
+        short batch rarely contains a natural collection, every bracket
+        ratcheted every site's level up by its uncollected garbage:
+        every chart rose, every program appeared to leak. A minor
+        collection alone was tried first and only half-worked - bigger
+        batches trigger natural minor GCs mid-run that PROMOTE transient
+        data, which then dies as major-heap garbage a minor flush cannot
+        see, so garbage-heavy functions kept their phantom rates.
+
+        The full collection changes what "outstanding" means, from "not
+        yet observed dead" (an artifact of collection timing) to "still
+        REACHABLE at the bracket's end" (the thing a leak actually is).
+        It runs after the caller's timer stopped ([Benchmark.analysis]
+        takes [end_time] before calling here) and collection allocates
+        nothing, so neither timing nor counts are polluted; the visible
+        traces are gc-cycle counters gaining a constant per bracket
+        (the fits' intercept absorbs it) and the real cost of walking
+        the heap once per sample bracket - the price of an exact
+        answer, paid outside the measured window. *)
+     Gc.full_major ();
      Gc.Memprof.stop ();
      Gc.Memprof.discard tracker
    | None -> ());

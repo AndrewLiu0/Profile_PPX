@@ -271,75 +271,78 @@ let shelf_view
           }
       ])
   in
-  (* The plates volume: the shelf's distributions — block sizes per heap
-     and the record-type breakdown. Unlike the almanac it takes a click:
-     a distribution has a whole spread to open, not one number to hover.
-     Pinned left of the almanac so the two special volumes bookend the
-     metric row. *)
-  let allocations_id =
-    { Book_id.function_name = shelf.function_name
-    ; line = shelf.line
-    ; metric = Trace_data.allocations_metric
-    }
+  (* The clickable special volumes: the plates volume (gross — block
+     sizes per heap and the record-type breakdown) and the leak ledger
+     (net — what stayed outstanding, by allocating line). Unlike the
+     almanac each takes a click: a table with a time axis is a whole
+     spread, not one number to hover. They stack leftward off the
+     almanac, so the special volumes bookend the metric row. *)
+  let special_volume ~metric ~label ~x =
+    let w = 26. in
+    let h = 84. in
+    let id =
+      { Book_id.function_name = shelf.function_name
+      ; line = shelf.line
+      ; metric
+      }
+    in
+    let tone =
+      match selected with
+      | Some sel when Book_id.equal sel id -> Art_books.Tone.Selected
+      | Some _ | None -> Art_books.Tone.Normal
+    in
+    Art_books.render
+      ~attrs:
+        [ Vdom.Attr.on_mouseenter (fun _ ->
+            set_hover (Some (id, anchor ~x ~w ~top_y:(board_y -. h))))
+        ; Vdom.Attr.on_mouseleave (fun _ -> set_hover None)
+        ; Vdom.Attr.on_click (fun _ ->
+            Vdom.Effect.Many
+              [ Vdom.Effect.Stop_propagation; on_open_book id ])
+        ]
+      { x
+      ; base_y = board_y
+      ; w
+      ; h
+      ; top_dx = 12.
+      ; top_dy = 8.
+      ; tone
+      ; label = Art_books.spine_label ~text:label ~w ~h ~y_inset:12. ~max_size:15.
+      ; label_y_inset = 12.
+      ; hatch = None
+      ; hatch_inset = 4.
+      ; bands = true
+      }
   in
-  let allocations_w = 26. in
-  let allocations_x =
-    (if List.is_empty shelf.summary then 844. else summary_x -. 10.)
-    -. allocations_w
+  let special_w = 26. in
+  let next_left =
+    if List.is_empty shelf.summary then 844. else summary_x -. 10.
   in
+  let leaks_x = next_left -. special_w in
+  let leaks_book, next_left =
+    if Trace_data.has_leaks shelf
+    then
+      ( [ special_volume ~metric:Trace_data.leaks_metric ~label:"leaks" ~x:leaks_x ]
+      , leaks_x -. 10. )
+    else [], next_left
+  in
+  let allocations_x = next_left -. special_w in
   let allocations_book =
-    if not (Trace_data.has_allocations shelf)
-    then []
-    else (
-      let h = 84. in
-      let tone =
-        match selected with
-        | Some sel when Book_id.equal sel allocations_id ->
-          Art_books.Tone.Selected
-        | Some _ | None -> Art_books.Tone.Normal
-      in
-      [ Art_books.render
-          ~attrs:
-            [ Vdom.Attr.on_mouseenter (fun _ ->
-                set_hover
-                  (Some
-                     ( allocations_id
-                     , anchor
-                         ~x:allocations_x
-                         ~w:allocations_w
-                         ~top_y:(board_y -. h) )))
-            ; Vdom.Attr.on_mouseleave (fun _ -> set_hover None)
-            ; Vdom.Attr.on_click (fun _ ->
-                Vdom.Effect.Many
-                  [ Vdom.Effect.Stop_propagation
-                  ; on_open_book allocations_id
-                  ])
-            ]
-          { x = allocations_x
-          ; base_y = board_y
-          ; w = allocations_w
-          ; h
-          ; top_dx = 12.
-          ; top_dy = 8.
-          ; tone
-          ; label =
-              Art_books.spine_label
-                ~text:"allocations"
-                ~w:allocations_w
-                ~h
-                ~y_inset:12.
-                ~max_size:15.
-          ; label_y_inset = 12.
-          ; hatch = None
-          ; hatch_inset = 4.
-          ; bands = true
-          }
-      ])
+    if Trace_data.has_allocations shelf
+    then
+      [ special_volume
+          ~metric:Trace_data.allocations_metric
+          ~label:"allocations"
+          ~x:allocations_x
+      ]
+    else []
   in
   (* Text stops short of whichever special volume stands leftmost. *)
   let text_right =
     if Trace_data.has_allocations shelf
     then allocations_x -. 16.
+    else if Trace_data.has_leaks shelf
+    then leaks_x -. 16.
     else if List.is_empty shelf.summary
     then 850.
     else summary_x -. 16.
@@ -398,7 +401,7 @@ let shelf_view
         ()
     ; Svg.g
         ~attrs:[ Svg.stroke Svg.ink; Svg.stroke_width 1.2 ]
-        (books @ allocations_book @ summary_book @ board ~y:board_y)
+        (books @ allocations_book @ leaks_book @ summary_book @ board ~y:board_y)
     ; Svg.g
         ~attrs:[ Svg.stroke Svg.none ]
         [ Svg.text
@@ -495,6 +498,26 @@ let tooltip ~(wall : Trace_data.Wall.t) hover =
             "%s · %s"
             id.function_name
             (String.concat ~sep:" · " entries))
+      else if String.equal id.metric Trace_data.leaks_metric
+      then (
+        (* the ledger's tip: how many lines still hold memory, and the
+           worst rate — the number that separates leak from kept-once *)
+        match shelf with
+        | None -> sprintf "%s · leaks" id.function_name
+        | Some shelf ->
+          let sites = List.length shelf.Trace_data.Shelf.leaks in
+          let top_rate =
+            List.hd shelf.Trace_data.Shelf.leaks
+            |> Option.bind ~f:(fun (l : Trace_data.Leak.t) -> l.rate)
+          in
+          sprintf
+            "%s · %d %s still holding%s — click for the ledger"
+            id.function_name
+            sites
+            (if sites = 1 then "line" else "lines")
+            (match top_rate with
+             | None -> ""
+             | Some rate -> sprintf " · top rate %s w/call" (Hum.sig3 rate)))
       else if String.equal id.metric Trace_data.allocations_metric
       then (
         (* the plates volume's tip counts what the spread holds *)
@@ -718,9 +741,10 @@ let view
             [ Vdom.Node.text
                 "Shelf = function · book = one metric · thickness = log of \
                  the fitted per-call slope · every shelf shelves fattest to \
-                 thinnest · a zero metric prints no book · the banded pair \
-                 at the right end are the plates volume (the size and \
-                 record-type distributions; click for the spread) and the \
+                 thinnest · a zero metric prints no book · the banded books \
+                 at the right end are the special volumes: allocations (the \
+                 size and record-type distributions), leaks (what stayed \
+                 outstanding, by line) — both open on click — and the \
                  almanac (the stats no regression fits; hover) · click a \
                  book to open its regression, the shelf's blank paper to \
                  look through its lens"

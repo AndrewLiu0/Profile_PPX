@@ -53,6 +53,15 @@ module Stat : sig
     ; major : Counts.t
     ; gc : Gc_counters.t
     ; live : Live.t
+    ; outstanding_by_site : (string * int) list
+      (** Per-site outstanding words as of this stat's capture — a
+          {e level}, not a window delta: [diff] passes the current
+          snapshot through unchanged. One level per batch is what turns
+          the leak table's totals into a per-site {e rate}: the slope of
+          a site's level against cumulative runs is words retained per
+          call, the signal a single snapshot cannot carry. Keys are
+          {!Leak_report}'s display strings, so rows match across the
+          two. *)
     }
 
   val zero : unit -> t
