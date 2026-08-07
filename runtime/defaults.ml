@@ -10,7 +10,7 @@ let max_samples = 1_000
    budget, so it bounds a binding's whole measurement; fast functions stop
    early at [max_samples] instead of using it all. The whole-suite loop is
    PROFILE_ONLY, not a smaller quota. *)
-let quota_secs = 10.0
+let quota_secs = 5.0
 
 (* Batch sizes grow by this factor between samples, with a floor of one extra
    call per sample (same as core_bench). *)
