@@ -7,3 +7,5 @@ docs/
 type_table.json
 pipeline_trace_preview.json
 .claude/settings.json
+slides_before.json
+slides_before_after.json

@@ -1,0 +1,9 @@
+# Development-only files, excluded from release tarballs (git archive /
+# GitHub tag archives). The repo keeps them; the published package does not.
+.claude export-ignore
+.github export-ignore
+.gitattributes export-ignore
+CLAUDE.md export-ignore
+Application* export-ignore
+demo.sh export-ignore
+run_pipeline.sh export-ignore
